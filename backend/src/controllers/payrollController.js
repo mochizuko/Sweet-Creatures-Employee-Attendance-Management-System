@@ -62,6 +62,20 @@ exports.updateDraft = async (req, res) => {
   } catch (err) { handleError(res, err); }
 };
 
+exports.addLineItem = async (req, res) => {
+  try {
+    const data = await payroll.addLineItem(idParam(req, 'payslipId'), req.user.user_id, req.body);
+    res.status(201).json({ success: true, data });
+  } catch (err) { handleError(res, err); }
+};
+
+exports.removeLineItem = async (req, res) => {
+  try {
+    const data = await payroll.removeLineItem(idParam(req, 'payslipId'), idParam(req, 'lineItemId'));
+    res.json({ success: true, data });
+  } catch (err) { handleError(res, err); }
+};
+
 exports.finalize = async (req, res) => {
   try {
     const data = await payroll.finalizeCutoff(idParam(req, 'cutoffId'), req.user.user_id);
