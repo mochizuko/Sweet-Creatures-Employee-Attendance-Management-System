@@ -116,9 +116,11 @@ CREATE TABLE `cash_advance` (
   `user_id` int NOT NULL,
   `cutoff_id` int NOT NULL,
   `amount` decimal(10,2) NOT NULL,
+  `repaid_amount` decimal(10,2) NOT NULL DEFAULT '0.00',
   `date_granted` date NOT NULL,
-  `status` enum('Pending','Deducted') NOT NULL DEFAULT 'Pending',
+  `status` enum('Pending','Approved','Deducted','Rejected') NOT NULL DEFAULT 'Pending',
   `recorded_by_user_id` int NOT NULL,
+  `notes` varchar(255) DEFAULT NULL,
   PRIMARY KEY (`cash_advance_id`),
   KEY `fk_cash_advance_user_id` (`user_id`),
   KEY `fk_cash_advance_cutoff_id` (`cutoff_id`),
@@ -142,13 +144,17 @@ CREATE TABLE `payslip` (
   `cutoff_id` int NOT NULL,
   `days_worked` int NOT NULL,
   `total_hours_worked` decimal(7,2) NOT NULL,
+  `basic_pay` decimal(10,2) NOT NULL DEFAULT '0.00',
+  `overtime_pay` decimal(10,2) NOT NULL DEFAULT '0.00',
+  `late_undertime_minutes` int NOT NULL DEFAULT '0',
+  `late_undertime_deduction` decimal(10,2) NOT NULL DEFAULT '0.00',
   `gross_pay` decimal(10,2) NOT NULL,
   `cash_advance_deduction` decimal(10,2) NOT NULL DEFAULT '0.00',
   `net_pay` decimal(10,2) NOT NULL,
   `overtime_hours` decimal(7,2) NOT NULL DEFAULT '0.00',
   `undertime_hours` decimal(7,2) NOT NULL DEFAULT '0.00',
   `hourly_rate` decimal(10,2) NOT NULL,
-  `status` enum('Draft','Finalized') NOT NULL DEFAULT 'Draft',
+  `status` enum('Draft','Generated','Finalized') NOT NULL DEFAULT 'Draft',
   `finalized_by_user_id` int DEFAULT NULL,
   PRIMARY KEY (`payslip_id`),
   UNIQUE KEY `uq_payslip_user_id_cutoff_id` (`user_id`,`cutoff_id`),
@@ -159,6 +165,31 @@ CREATE TABLE `payslip` (
   CONSTRAINT `fk_payslip_user_id` FOREIGN KEY (`user_id`) REFERENCES `user` (`user_id`) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Table structure for table `payslip_line_item`
+--
+
+DROP TABLE IF EXISTS `payslip_line_item`;
+CREATE TABLE `payslip_line_item` (
+  `line_item_id` int NOT NULL AUTO_INCREMENT,
+  `payslip_id` int NOT NULL,
+  `item_type` enum('earning','deduction') NOT NULL,
+  `category` varchar(60) NOT NULL,
+  `description` varchar(255) NOT NULL DEFAULT '',
+  `amount` decimal(10,2) NOT NULL,
+  `source_type` varchar(24) NOT NULL DEFAULT 'manual',
+  `source_id` int DEFAULT NULL,
+  `source_key` varchar(120) DEFAULT NULL,
+  `is_recurring` tinyint(1) NOT NULL DEFAULT '0',
+  `taxable` tinyint(1) NOT NULL DEFAULT '1',
+  `created_by_user_id` int DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`line_item_id`),
+  UNIQUE KEY `uq_payslip_line_source` (`payslip_id`,`source_key`),
+  KEY `ix_payslip_line_source` (`source_type`,`source_id`),
+  CONSTRAINT `fk_payslip_line_item_payslip` FOREIGN KEY (`payslip_id`) REFERENCES `payslip` (`payslip_id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 --
 -- Table structure for table `payslip_cutoff`
@@ -214,6 +245,7 @@ CREATE TABLE `user` (
   `email` varchar(100) NOT NULL,
   `pin_hash` varchar(255) NOT NULL,
   `job_position` varchar(45) DEFAULT NULL,
+  `department` varchar(100) DEFAULT NULL,
   `hourly_rate` decimal(10,2) DEFAULT NULL,
   `account_status` enum('Active','Locked') NOT NULL DEFAULT 'Active',
   `failed_pin_attempts` int NOT NULL DEFAULT '0',
