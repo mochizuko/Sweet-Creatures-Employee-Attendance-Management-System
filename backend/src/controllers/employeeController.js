@@ -52,7 +52,7 @@ async function createEmployee(req, res) {
   try {
     const {
       firstName, middleName, lastName, username, email, pin,
-      role = 'Staff', jobPosition, hourlyRate,
+      role = 'Staff', jobPosition, department, hourlyRate,
     } = req.body;
 
     if (!firstName || !lastName || !username || !email || !pin) {
@@ -65,6 +65,15 @@ async function createEmployee(req, res) {
     }
     if (!ROLES.includes(role)) {
       return res.status(400).json({ message: 'Role must be Admin or Staff.' });
+    }
+    if (role === 'Staff' && !(await employeeService.isAllowedPosition(jobPosition))) {
+      return res.status(400).json({ message: 'Select a position from the available options.' });
+    }
+    if (role === 'Admin' && jobPosition && !(await employeeService.isAllowedPosition(jobPosition))) {
+      return res.status(400).json({ message: 'Select a position from the available options.' });
+    }
+    if (department !== undefined && (typeof department !== 'string' || department.trim().length > 100)) {
+      return res.status(400).json({ message: 'department must be 100 characters or fewer.' });
     }
     if (role !== 'Staff' && req.user.role !== 'Admin') {
       return res.status(403).json({ message: 'Only an Admin can create Admin accounts.' });
@@ -82,6 +91,7 @@ async function createEmployee(req, res) {
       email: email.trim().toLowerCase(),
       pinHash: await bcrypt.hash(String(pin), 10),
       jobPosition: jobPosition?.trim(),
+      department: department?.trim(),
       hourlyRate,
     });
 
@@ -112,7 +122,13 @@ async function updateEmployee(req, res) {
     if (changes.hourlyRate !== undefined && (isNaN(changes.hourlyRate) || Number(changes.hourlyRate) < 0)) {
       return res.status(400).json({ message: 'hourlyRate must be a non-negative number.' });
     }
-    for (const key of ['firstName', 'middleName', 'lastName', 'jobPosition']) {
+    if (changes.jobPosition !== undefined && !(await employeeService.isAllowedPosition(changes.jobPosition))) {
+      return res.status(400).json({ message: 'Select a position from the available options.' });
+    }
+    if (changes.department !== undefined && (typeof changes.department !== 'string' || changes.department.trim().length > 100)) {
+      return res.status(400).json({ message: 'department must be 100 characters or fewer.' });
+    }
+    for (const key of ['firstName', 'middleName', 'lastName', 'jobPosition', 'department']) {
       if (typeof changes[key] === 'string') changes[key] = changes[key].trim();
     }
     if (typeof changes.email === 'string') changes.email = changes.email.trim().toLowerCase();
