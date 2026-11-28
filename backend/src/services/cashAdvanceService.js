@@ -18,6 +18,8 @@ const cutoffLabel = (s, e) => {
 const shape = (r) => ({
   id: r.cash_advance_id, userId: r.user_id, staffName: r.first_name ? fullName(r) : undefined,
   amount: Number(r.amount), dateGranted: r.date_granted, status: r.status, notes: r.notes || '',
+  repaidAmount: Number(r.repaid_amount || 0),
+  outstanding: round2(Math.max(0, Number(r.amount) - Number(r.repaid_amount || 0))),
   cutoffId: r.cutoff_id, cutoff: cutoffLabel(r.start_date, r.end_date), cutoffValue: `${r.start_date}|${r.end_date}`,
 });
 
@@ -47,9 +49,11 @@ async function available(userId, cutoffId, exceptId = 0) {
   let reserved = 0;
   if (cutoffId) {
     const [[r]] = await db.query(
-      `SELECT COALESCE(SUM(amount), 0) AS total FROM cash_advance
-        WHERE user_id = ? AND cutoff_id = ? AND cash_advance_id <> ? AND status IN ('Pending','Approved','Deducted')`,
-      [userId, cutoffId, exceptId]);
+      `SELECT COALESCE(SUM(amount - repaid_amount), 0) AS total FROM cash_advance
+        WHERE user_id = ? AND cash_advance_id <> ?
+          AND status IN ('Pending','Approved','Deducted')
+          AND (cutoff_id = ? OR status = 'Approved')`,
+      [userId, exceptId, cutoffId]);
     reserved = round2(r.total);
   }
   return { max, reserved, available: Math.max(0, round2(max - reserved)) };
@@ -99,12 +103,15 @@ async function create({ userId, amount, dateGranted, cutoffId, cutoffStart, cuto
 
 async function setStatus(id, { status, notes }) {
   if (!STATUSES.includes(status)) throw new AppError('status must be Pending, Approved or Rejected');
-  const [[cur]] = await db.query('SELECT status, user_id, cutoff_id, amount FROM cash_advance WHERE cash_advance_id = ?', [id]);
+  const [[cur]] = await db.query('SELECT status, user_id, cutoff_id, amount, repaid_amount FROM cash_advance WHERE cash_advance_id = ?', [id]);
   if (!cur) throw new AppError('Cash advance not found', 404);
   if (cur.status === 'Deducted') throw new AppError('Already deducted in a finalized payroll', 409);
+  if (Number(cur.repaid_amount || 0) > 0 && status !== 'Approved') {
+    throw new AppError('A partially repaid cash advance must remain approved until paid in full.', 409);
+  }
   if (status === 'Approved') {
     const lim = await available(cur.user_id, cur.cutoff_id, id);
-    if (Number(cur.amount) > lim.available) {
+    if (Number(cur.amount) - Number(cur.repaid_amount || 0) > lim.available) {
       throw new AppError(`Cannot approve. The maximum is PHP ${lim.available.toFixed(2)} for this cutoff.`, 409);
     }
   }
