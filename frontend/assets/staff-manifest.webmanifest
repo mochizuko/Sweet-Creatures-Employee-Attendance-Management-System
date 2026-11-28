@@ -6,8 +6,8 @@
   "scope": "../",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#efe6d2",
-  "theme_color": "#4f5b2e",
+  "background_color": "#fffdf5",
+  "theme_color": "#5c6a3b",
   "icon": [
     { "src": "staff-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
   ]
