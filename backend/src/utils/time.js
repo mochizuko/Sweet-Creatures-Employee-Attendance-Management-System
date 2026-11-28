@@ -24,8 +24,8 @@ function addDays(dateStr, n) {
 const isWeekday = (dateStr) => { const w = new Date(`${dateStr}T00:00:00Z`).getUTCDay(); return w >= 1 && w <= 5; };
 
 // Hours worked between time-in and time-out, minus the break.
-function workedHours(inT, outT, breakStart, breakEnd) {
-  let span = secs(outT) - secs(inT);
+function workedHours(inT, outT, breakStart, breakEnd, dayOffset = 0) {
+  let span = secs(outT) - secs(inT) + dayOffset * 86400;
   if (span < 0) span += 86400;
   if (breakStart && breakEnd) {
     let b = secs(breakEnd) - secs(breakStart);
