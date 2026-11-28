@@ -192,10 +192,13 @@
     daysWorked: pickFirst(p, 'daysWorked', 'days_worked') ?? 0,
     regularHours: pickFirst(p, 'regularHours', 'total_hours_worked', 'hours') ?? 0,
     basicPay: pickFirst(p, 'basicPay', 'basic_pay') ?? 0,
+    grossPay: pickFirst(p, 'grossPay', 'gross_pay') ?? pickFirst(p, 'basicPay', 'basic_pay') ?? 0,
+    totalDeductions: pickFirst(p, 'totalDeductions', 'total_deductions') ?? 0,
     lateDeduction: pickFirst(p, 'lateDeduction', 'late_undertime_deduction') ?? 0,
     overtimeHours: pickFirst(p, 'overtimeHours', 'overtime_hours') ?? 0,
     overtimePay: pickFirst(p, 'overtimePay', 'overtime_pay') ?? 0,
     cashAdvanceDeduction: pickFirst(p, 'cashAdvanceDeduction', 'cash_advance_deduction') ?? 0,
+    lineItems: pickFirst(p, 'lineItems', 'line_items') ?? [],
     netPay: pickFirst(p, 'netPay', 'net_pay') ?? 0
   });
 

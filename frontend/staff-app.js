@@ -4,6 +4,7 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  window.SCTextCase.observe(document.body);
   const pad = n => String(n).padStart(2, '0');
   const hhmm = v => { const d = new Date(v); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   const longDay = d => d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
@@ -15,7 +16,7 @@
   const chip = (t, c = '') => `<span class="chip ${c}">${esc(t)}</span>`;
   const LABEL = { time_in: 'Time In', time_out: 'Time Out', break_start: 'Start Break', break_end: 'Return from Break' };
 
-  const state = { user: null, records: [], queue: [], policy: API.defaultPolicy, sops: [], schedule: null, payslips: [], advances: [], selectedSop: null, sopQuery: '', tab: 'home', busy: false, syncing: false, lastSync: null };
+  const state = { user: null, records: [], queue: [], policy: API.defaultPolicy, sops: [], schedule: null, payslips: [], advances: [], selectedSop: null, sopQuery: '', tab: 'home', moneyTab: 'pay', busy: false, syncing: false, lastSync: null };
   let cap = null; 
 
   /* ---------- derived data ---------- */
@@ -87,6 +88,10 @@
   function showApp() { $('#app').hidden = false; go(state.tab); }
 
   function go(tab) {
+    if (tab === 'pay' || tab === 'cash') {
+      state.moneyTab = tab;
+      tab = 'money';
+    }
     state.tab = tab;
     $$('.view').forEach(v => v.hidden = v.id !== 'view-' + tab);
     $$('.tab').forEach(t => t.dataset.tab === tab ? t.setAttribute('aria-current', 'page') : t.removeAttribute('aria-current'));
@@ -96,10 +101,10 @@
 
   function renderAll() {
     const first = (state.user?.name || '').split(' ')[0] || 'there';
-    $('#title').textContent = { home: `Hello, ${first}`, log: 'Attendance log', pay: 'Payslips', cash: 'Cash advances', sop: 'SOP Management', sync: 'Sync status' }[state.tab];
+    $('#title').textContent = { home: `Hello, ${first}`, log: 'Attendance log', money: 'Payslip & Cash Advances', sop: 'SOP Management', sync: 'Sync status' }[state.tab];
     const n = state.queue.length;
     const b = $('#sync-badge'); b.hidden = !n; b.textContent = n;
-    ({ home: renderHome, log: renderLog, pay: renderPay, cash: renderCash, sop: renderSop, sync: renderSync })[state.tab]();
+    ({ home: renderHome, log: renderLog, money: renderMoney, sop: renderSop, sync: renderSync })[state.tab]();
   }
 
   /* ----- Home ----- */
@@ -230,22 +235,31 @@
       ${r('Grace period', (p.graceMinutes ?? 15) + ' min')}${r('Late rule', p.lateRule)}${r('Undertime rule', p.undertimeRule)}
       ${r('Standard shift', (p.standardShift ?? 8) + ' hrs')}${r('Overtime', 'After ' + (p.overtimeAfterHours ?? 8) + ' hrs/day × ' + (p.otMultiplier ?? 1.25))}</div></div>`;
   }
+  function renderMoney() {
+    $('#view-money').innerHTML = `<div class="money-subtabs" role="tablist"><button type="button" class="${state.moneyTab === 'pay' ? 'active' : ''}" data-money-tab="pay">Payslips</button><button type="button" class="${state.moneyTab === 'cash' ? 'active' : ''}" data-money-tab="cash">Cash advances</button></div>
+      <section id="money-pay" ${state.moneyTab !== 'pay' ? 'hidden' : ''}></section>
+      <section id="money-cash" ${state.moneyTab !== 'cash' ? 'hidden' : ''}></section>`;
+    renderPay();
+    renderCash();
+  }
   function renderPay() {
     const list = [...state.payslips].sort((a, b) => String(b.cutoff).localeCompare(String(a.cutoff)));
-    $('#view-pay').innerHTML = (list.length ? `<div class="loglist">${list.map(p => {
+    $('#money-pay').innerHTML = (list.length ? `<div class="loglist">${list.map(p => {
       const r = (l, v, b) => `<div class="row kv"><span>${l}</span><span class="v ${b ? 'strong' : ''}">${esc(v)}</span></div>`;
       return `<div class="card"><h2>${esc(p.cutoff)}<small>${chip('Finalized', 'green')}</small></h2><div class="rows">
-        ${r('Days worked', p.daysWorked)}${r('Hours worked', num(p.regularHours))}${r('Gross pay (PHP)', num(p.basicPay))}${r('Late/undertime deduction (PHP)', num(p.lateDeduction))}
-        ${r('Overtime hours', num(p.overtimeHours))}${r('Overtime pay (PHP)', num(p.overtimePay))}${r('Cash advance deduction (PHP)', num(p.cashAdvanceDeduction))}${r('Net pay (PHP)', num(p.netPay), 1)}</div></div>`;
+        ${r('Days worked', p.daysWorked)}${r('Hours worked', num(p.regularHours))}${r('Basic pay (PHP)', num(p.basicPay))}
+        ${r('Overtime hours', num(p.overtimeHours))}${r('Overtime pay (PHP)', num(p.overtimePay))}
+        ${(p.lineItems || []).map(item => r(`${item.item_type === 'earning' ? 'Earning' : 'Deduction'} · ${item.description}${item.is_recurring ? ' (recurring)' : ''}`, `${item.item_type === 'earning' ? '+' : '-'}${num(item.amount)}`)).join('')}
+        ${r('Gross pay (PHP)', num(p.grossPay))}${r('Total deductions (PHP)', num(p.totalDeductions))}${r('Net pay (PHP)', num(p.netPay), 1)}</div></div>`;
     }).join('')}</div>` : '<div class="empty">No payslips yet. Payslips appear here once the owner finalizes a payroll cutoff.</div>')
-      + '<p class="caption">Net pay = gross pay + overtime pay − late/undertime deduction − approved cash advance deduction. Only finalized payslips are shown.</p>';
+      + '<p class="caption">Payslips show itemized earnings and deductions. Only finalized payslips are shown.</p>';
   }
   function renderCash() {
     const a = state.advances, open = a.filter(x => ['Pending', 'Approved'].includes(x.status));
     const badge = s => chip(s, { Approved: 'green', Deducted: 'dark', Rejected: 'red' }[s] || 'late');
-    $('#view-cash').innerHTML = `<div class="summary"><div class="card"><small>Active</small><b>${open.length}</b></div><div class="card"><small>Pending</small><b>${a.filter(x => x.status === 'Pending').length}</b></div><div class="card"><small>Outstanding</small><b>${peso(open.reduce((t, x) => t + Number(x.amount), 0))}</b></div></div>`
+    $('#money-cash').innerHTML = `<div class="summary"><div class="card"><small>Active</small><b>${open.length}</b></div><div class="card"><small>Pending</small><b>${a.filter(x => x.status === 'Pending').length}</b></div><div class="card"><small>Outstanding</small><b>${peso(open.reduce((t, x) => t + Number(x.outstanding ?? x.amount), 0))}</b></div></div>`
       + (a.length ? `<div class="loglist">${[...a].sort((x, y) => String(y.dateGranted).localeCompare(String(x.dateGranted))).map(x => `<div class="card log-day"><span class="d">${peso(x.amount)}</span><span class="chips">${badge(x.status)}</span>
-        <span class="t">Granted ${esc(dateLong(x.dateGranted))} · deduct on ${esc(x.cutoff)}</span>${x.notes ? `<span class="t" style="grid-column:1/-1">${esc(x.notes)}</span>` : ''}</div>`).join('')}</div>` : '<div class="empty">No cash advances on record.</div>')
+        <span class="t">Granted ${esc(dateLong(x.dateGranted))} · outstanding ${peso(x.outstanding ?? x.amount)} · deduct on ${esc(x.cutoff)}</span>${x.notes ? `<span class="t" style="grid-column:1/-1">${esc(x.notes)}</span>` : ''}</div>`).join('')}</div>` : '<div class="empty">No cash advances on record.</div>')
       + '<p class="caption">Cash advances are recorded by the owner. The limit is the lower of ₱1,640.00 or 50% of projected net pay. Ask the owner to record a new one.</p>';
   }
 
@@ -382,8 +396,9 @@
 
   /* ---------- events ---------- */
   document.addEventListener('click', e => {
-    const t = e.target.closest('[data-act],[data-tab],[data-sop]'); if (!t) return;
+    const t = e.target.closest('[data-act],[data-tab],[data-sop],[data-money-tab]'); if (!t) return;
     if (t.dataset.tab) return go(t.dataset.tab);
+    if (t.dataset.moneyTab) { state.moneyTab = t.dataset.moneyTab; return go('money'); }
     if (t.dataset.sop) { state.selectedSop = t.dataset.sop; renderSopList(); return renderReader(); }
     const a = t.dataset.act;
     if (a === 'time_in' || a === 'time_out') return openCapture(a);
