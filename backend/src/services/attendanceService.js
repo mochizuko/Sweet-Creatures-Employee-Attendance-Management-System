@@ -88,9 +88,12 @@ async function recordEvent(user, input = {}) {
     let recordId;
 
     if (action === 'time_in') {
+      // Only a shift from yesterday or today can still be active (a shift may run past midnight).
+      // Older open records are "Missed Time Out" items for the owner to review. They must not block a new time in,
+      // because the staff member can no longer time out of them (see "This shift is no longer active" below).
       const [active] = await conn.query(
-        'SELECT record_id FROM attendance_record WHERE user_id = ? AND time_in IS NOT NULL AND time_out IS NULL FOR UPDATE',
-        [user.id]);
+        'SELECT record_id FROM attendance_record WHERE user_id = ? AND time_in IS NOT NULL AND time_out IS NULL AND attendance_date >= ? FOR UPDATE',
+        [user.id, addDays(date, -1)]);
       if (active.length) throw new AppError('You already have an active shift. Time out first.', 409, 'invalid');
       const [ex] = await conn.query(
         'SELECT record_id FROM attendance_record WHERE user_id = ? AND attendance_date = ? FOR UPDATE', [user.id, date]);
