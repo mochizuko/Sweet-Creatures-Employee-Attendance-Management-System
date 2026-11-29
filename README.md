@@ -371,3 +371,22 @@ Details: `docs/CICD-PROCESS.md`.
 # License
 
 This project is intended for academic use. All rights remain with the project authors unless stated otherwise.
+
+<a id="test-accounts"></a>
+
+# Test Accounts
+
+**Admin app:** https://d3qyrpbrdugqq1.cloudfront.net
+**Staff app:** https://d3qyrpbrdugqq1.cloudfront.net/staff-index.html
+
+Both apps use the same login page. Staff accounts are sent to the staff app automatically.
+
+| Role | Username | PIN |
+| --- | --- | --- |
+| Admin | `<admin@master1#>` | `<040224>` |
+| Staff (Barista) | `kaye` | `<654321>` |
+| Staff (Cashier) | `lysa.pido` | `<123654>` |
+| Staff (Kitchen Staff) | `trishia` | `<123654>` |
+| Staff (Barista) | `grace` | `<123654>` |
+
+> These are demo accounts with demo data only. A wrong PIN 5 times locks an account. The admin can unlock it from the Staff page.
