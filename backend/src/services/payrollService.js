@@ -1,6 +1,7 @@
 const db = require('../config/db');
 const policyService = require('./policyService');
 const { calculateStatutoryDeductions, semiMonthlyWithholdingTax } = require('./statutoryPayroll');
+const rateService = require('./rateService');
 
 class AppError extends Error {
   constructor(message, status = 400) {
@@ -207,6 +208,8 @@ async function generatePayslips(cutoffId) {
     const byUser = new Map(existing.map((p) => [p.user_id, p]));
 
     const policy = await policyService.current(conn);
+    // Government contribution settings in force on the cut-off end date (Maintenance page)
+    const rateSet = await rateService.forDate(ymd(cutoff.end_date), conn);
     const timeline = await loadRateTimeline(conn);
     // Approved cash advances for this cutoff are deducted automatically (never more than the pay).
     const [advances] = await conn.query(
@@ -293,7 +296,7 @@ async function generatePayslips(cutoffId) {
         monthlyReferenceSalary: rateEnd * policy.standardShift * 26,
         taxableCompensation: Math.max(0, basic + otPay + manualEarnings + recurringEarnings - lateDeduction),
         hasWork: days > 0
-      });
+      }, rateSet.rates);
       let manualDeductions = 0;
       if (prev) {
         const [[manual]] = await conn.query(
@@ -473,7 +476,13 @@ async function refreshWithholdingTax(conn, payslipId) {
     .reduce((sum, item) => sum + Number(item.amount), 0);
   const taxableBase = Math.max(0, taxableEarnings - total('Late/undertime') - total('SSS')
     - total('PhilHealth') - total('Pag-IBIG'));
-  const tax = semiMonthlyWithholdingTax(taxableBase);
+  const [[cutoffRow]] = await conn.query(
+    `SELECT pc.end_date FROM payslip p JOIN payslip_cutoff pc ON pc.cutoff_id = p.cutoff_id
+      WHERE p.payslip_id = ?`,
+    [payslipId]
+  );
+  const rateSet = await rateService.forDate(cutoffRow ? ymd(cutoffRow.end_date) : null, conn);
+  const tax = semiMonthlyWithholdingTax(taxableBase, rateSet.rates.tax.brackets);
   await conn.query(
     "DELETE FROM payslip_line_item WHERE payslip_id = ? AND source_type = 'tax'",
     [payslipId]

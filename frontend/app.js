@@ -33,7 +33,9 @@ const state = {
   payslips: [],
   summaryDay: null,
   sops: [],
-  schedules: []
+  schedules: [],
+  departments: [],
+  maintenance: { rates: [], positions: [], departments: [] }
 };
 
 const message = document.querySelector('#app-message');
@@ -277,7 +279,7 @@ async function loadPayroll() {
   renderPayroll();
 }
 async function loadAll() {
-  await Promise.all([loadEmployees(), loadPositions(), loadDay(), loadFlagged(), loadCash(), loadPolicies(), loadCutoffs(), loadSops(), loadSchedules()]);
+  await Promise.all([loadEmployees(), loadPositions(), loadDay(), loadFlagged(), loadCash(), loadPolicies(), loadCutoffs(), loadSops(), loadSchedules(), loadDepartments()]);
   await loadPayroll();
   updateCashAdvanceLimit();
 }
@@ -711,6 +713,7 @@ function showPage(page) {
   const activePage = resolvedPage === 'policy' ? 'flagged' : resolvedPage;
   document.querySelectorAll('.nav-link').forEach(button => button.classList.toggle('active', button.dataset.page === activePage));
   if (resolvedPage === 'attendance-logs') refresh(loadAttendanceLogs);
+  if (resolvedPage === 'maintenance') refresh(loadMaintenance);
 }
 
 document.querySelector('#login-form').addEventListener('submit', async event => {
@@ -1359,6 +1362,179 @@ document.querySelector('#promote-form').addEventListener('submit', async event =
   await refresh(loadEmployees, loadDay);
   notify('Change saved. Press Compute on the Payroll page to update open draft payslips.');
 });
+
+
+/* ------------------------------ Maintenance ---------------------------- */
+
+async function loadDepartments() {
+  try {
+    const result = await apiRequest('/employees/departments');
+    state.departments = Array.isArray(result.data) ? result.data : [];
+  } catch (error) {
+    state.departments = [];
+  }
+  const select = document.querySelector('#staff-form [name="department"]');
+  if (!select) return;
+  const current = select.value;
+  select.innerHTML = '<option value="">No department</option>' + state.departments.map(name =>
+    `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
+  if (state.departments.includes(current)) select.value = current;
+}
+
+async function loadMaintenance() {
+  const [rates, positions, departments] = await Promise.all([
+    apiRequest('/maintenance/rates'), apiRequest('/maintenance/positions'), apiRequest('/maintenance/departments')
+  ]);
+  state.maintenance.rates = rates.data || [];
+  state.maintenance.positions = positions.data || [];
+  state.maintenance.departments = departments.data || [];
+  renderRates();
+  renderNameList('positions');
+  renderNameList('departments');
+  const form = document.querySelector('#rates-form');
+  if (!form.elements.effectiveFrom.value) form.elements.effectiveFrom.value = manilaToday();
+  if (!document.querySelector('#rate-brackets').children.length) {
+    const current = state.maintenance.rates.find(item => item.status === 'Current') || state.maintenance.rates[0];
+    if (current) fillRateForm(current.rates);
+  }
+}
+
+const pctText = value => `${Number((Number(value) * 100).toFixed(4))}%`;
+const toPct = value => Number((Number(value) * 100).toFixed(4));
+const fromPct = value => Number((Number(value) / 100).toFixed(6));
+
+function bracketRowHtml(bracket = { over: '', base: '', rate: '' }) {
+  const rate = bracket.rate === '' ? '' : toPct(bracket.rate);
+  return `<div class="bracket-row"><label class="field">Over (PHP)<input data-b="over" type="number" min="0" step="any" value="${escapeHtml(bracket.over)}" required></label><label class="field">Base tax (PHP)<input data-b="base" type="number" min="0" step="any" value="${escapeHtml(bracket.base)}" required></label><label class="field">Rate on excess (%)<input data-b="rate" type="number" min="0" max="100" step="any" value="${escapeHtml(rate)}" required></label><button class="action-button" type="button" data-bracket-remove>Remove</button></div>`;
+}
+
+function fillRateForm(rates) {
+  const form = document.querySelector('#rates-form');
+  const set = (name, value, percent = false) => { form.elements[name].value = percent ? toPct(value) : value; };
+  set('sss.employeeRate', rates.sss.employeeRate, true);
+  set('sss.creditStep', rates.sss.creditStep);
+  set('sss.minMonthlyCredit', rates.sss.minMonthlyCredit);
+  set('sss.maxMonthlyCredit', rates.sss.maxMonthlyCredit);
+  set('philhealth.totalRate', rates.philhealth.totalRate, true);
+  set('philhealth.minMonthlyBase', rates.philhealth.minMonthlyBase);
+  set('philhealth.maxMonthlyBase', rates.philhealth.maxMonthlyBase);
+  set('pagibig.lowSalaryCeiling', rates.pagibig.lowSalaryCeiling);
+  set('pagibig.maxMonthlyBase', rates.pagibig.maxMonthlyBase);
+  set('pagibig.lowSalaryRate', rates.pagibig.lowSalaryRate, true);
+  set('pagibig.highSalaryRate', rates.pagibig.highSalaryRate, true);
+  document.querySelector('#rate-brackets').innerHTML = rates.tax.brackets.map(bracketRowHtml).join('');
+}
+
+function readRateForm() {
+  const form = document.querySelector('#rates-form');
+  const v = name => form.elements[name].value;
+  return {
+    effectiveFrom: v('effectiveFrom'),
+    notes: v('notes'),
+    rates: {
+      sss: { employeeRate: fromPct(v('sss.employeeRate')), creditStep: v('sss.creditStep'), minMonthlyCredit: v('sss.minMonthlyCredit'), maxMonthlyCredit: v('sss.maxMonthlyCredit') },
+      philhealth: { totalRate: fromPct(v('philhealth.totalRate')), minMonthlyBase: v('philhealth.minMonthlyBase'), maxMonthlyBase: v('philhealth.maxMonthlyBase') },
+      pagibig: { lowSalaryCeiling: v('pagibig.lowSalaryCeiling'), maxMonthlyBase: v('pagibig.maxMonthlyBase'), lowSalaryRate: fromPct(v('pagibig.lowSalaryRate')), highSalaryRate: fromPct(v('pagibig.highSalaryRate')) },
+      tax: {
+        brackets: [...document.querySelectorAll('#rate-brackets .bracket-row')].map(row => ({
+          over: row.querySelector('[data-b="over"]').value,
+          base: row.querySelector('[data-b="base"]').value,
+          rate: fromPct(row.querySelector('[data-b="rate"]').value)
+        }))
+      }
+    }
+  };
+}
+
+function renderRates() {
+  const rows = document.querySelector('#rates-rows');
+  const badge = { Current: 'green', Upcoming: 'gold' };
+  rows.innerHTML = state.maintenance.rates.length
+    ? state.maintenance.rates.map(item => {
+      const r = item.rates;
+      return `<tr><td>${escapeHtml(formatDate(item.effectiveFrom))}</td><td>${escapeHtml(pctText(r.sss.employeeRate))}, credit ${escapeHtml(formatAmount(r.sss.minMonthlyCredit))} to ${escapeHtml(formatAmount(r.sss.maxMonthlyCredit))}</td><td>${escapeHtml(pctText(r.philhealth.totalRate))}, salary ${escapeHtml(formatAmount(r.philhealth.minMonthlyBase))} to ${escapeHtml(formatAmount(r.philhealth.maxMonthlyBase))}</td><td>${escapeHtml(pctText(r.pagibig.lowSalaryRate))} / ${escapeHtml(pctText(r.pagibig.highSalaryRate))}, max ${escapeHtml(formatAmount(r.pagibig.maxMonthlyBase))}</td><td>${escapeHtml(item.savedBy || 'System')}</td><td><span class="badge badge-${badge[item.status] || 'neutral'}">${escapeHtml(item.status)}</span></td><td><button class="action-button" type="button" data-rate-load="${escapeHtml(item.id)}">Use as template</button></td></tr>`;
+    }).join('')
+    : '<tr><td colspan="7">No rates saved yet. Run the migration, or save a version here.</td></tr>';
+}
+
+function renderNameList(kind) {
+  const body = document.querySelector(`#${kind}-rows`);
+  const list = state.maintenance[kind];
+  body.innerHTML = list.length
+    ? list.map(item => `<tr><td>${escapeHtml(item.name)}</td><td>${escapeHtml(item.staffCount)}</td><td><span class="badge badge-${item.isActive ? 'green' : 'neutral'}">${item.isActive ? 'Active' : 'Inactive'}</span></td><td><button class="action-button" type="button" data-mtoggle="${kind}" data-id="${escapeHtml(item.id)}" data-active="${item.isActive ? '1' : '0'}">${item.isActive ? 'Deactivate' : 'Activate'}</button></td></tr>`).join('')
+    : '<tr><td colspan="4">Nothing here yet.</td></tr>';
+}
+
+async function refreshAfterListChange() {
+  await Promise.all([loadMaintenance(), loadPositions(), loadDepartments()]);
+}
+
+document.querySelector('#maintenance').addEventListener('click', async event => {
+  const tab = event.target.closest('[data-mtab]');
+  if (tab) {
+    document.querySelectorAll('[data-mtab]').forEach(button => button.classList.toggle('active', button === tab));
+    document.querySelectorAll('.mpanel').forEach(panel => { panel.hidden = panel.id !== `mpanel-${tab.dataset.mtab}`; });
+    return;
+  }
+  if (event.target.closest('#bracket-add')) {
+    document.querySelector('#rate-brackets').insertAdjacentHTML('beforeend', bracketRowHtml());
+    return;
+  }
+  const remove = event.target.closest('[data-bracket-remove]');
+  if (remove) {
+    if (document.querySelectorAll('#rate-brackets .bracket-row').length <= 1) { notify('Keep at least one tax bracket.', true); return; }
+    remove.closest('.bracket-row').remove();
+    return;
+  }
+  const load = event.target.closest('[data-rate-load]');
+  if (load) {
+    const item = state.maintenance.rates.find(entry => String(entry.id) === load.dataset.rateLoad);
+    if (item) { fillRateForm(item.rates); notify('Loaded into the form. Change what you need, pick a start date and save.'); }
+    return;
+  }
+  const toggle = event.target.closest('[data-mtoggle]');
+  if (toggle) {
+    const kind = toggle.dataset.mtoggle;
+    const turningOff = toggle.dataset.active === '1';
+    const item = state.maintenance[kind].find(entry => String(entry.id) === toggle.dataset.id);
+    if (turningOff && item && item.staffCount > 0
+      && !window.confirm(`${item.staffCount} staff currently use "${item.name}". They keep it, but it will no longer be offered in dropdowns. Deactivate it?`)) return;
+    try {
+      await apiRequest(`/maintenance/${kind}/${toggle.dataset.id}`, { method: 'PATCH', body: { isActive: !turningOff } });
+      await refreshAfterListChange();
+    } catch (error) {
+      notify(`Could not update: ${error.message}`, true);
+    }
+  }
+});
+
+document.querySelector('#rates-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = event.currentTarget.querySelector('[type="submit"]');
+  button.disabled = true;
+  try {
+    await apiRequest('/maintenance/rates', { method: 'POST', body: readRateForm() });
+    await loadMaintenance();
+    notify('New rate version saved. Press Compute on the Payroll page to apply it to open draft payslips.');
+  } catch (error) {
+    notify(`Could not save the rates: ${error.message}`, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.querySelectorAll('#maintenance [data-mlist]').forEach(form => form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const kind = form.dataset.mlist;
+  try {
+    await apiRequest(`/maintenance/${kind}`, { method: 'POST', body: { name: form.elements.name.value } });
+    form.reset();
+    await refreshAfterListChange();
+    notify(kind === 'positions' ? 'Position added.' : 'Department added.');
+  } catch (error) {
+    notify(`Could not add it: ${error.message}`, true);
+  }
+}));
 
 /* ------------------------------ Add Staff: role-based required fields -- */
 

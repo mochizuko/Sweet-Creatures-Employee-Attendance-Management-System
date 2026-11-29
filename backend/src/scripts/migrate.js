@@ -1,5 +1,6 @@
 // Idempotent schema upgrade. Safe to run many times:  node src/scripts/migrate.js
 const db = require('../config/db');
+const { DEFAULT_RATES } = require('../services/statutoryPayroll');
 
 async function hasColumn(table, col) {
   const [r] = await db.query(
@@ -107,6 +108,48 @@ async function main() {
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY ix_employee_change_user_date (user_id, effective_from)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+
+  // Maintenance page: positions, departments and versioned government contribution rates
+  await db.query(`CREATE TABLE IF NOT EXISTS job_position (
+    position_id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_job_position_name (name)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  await db.query(`CREATE TABLE IF NOT EXISTS department (
+    department_id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_department_name (name)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  await db.query(`CREATE TABLE IF NOT EXISTS payroll_rate_set (
+    rate_id INT AUTO_INCREMENT PRIMARY KEY,
+    effective_from DATE NOT NULL,
+    config TEXT NOT NULL,
+    notes VARCHAR(255) NULL,
+    created_by_user_id INT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY ix_payroll_rate_set_from (effective_from)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  // Seed once: the old fixed positions, every position and department already used by staff, and today's default rates.
+  const defaultPositions = ['Administrator', 'Barista', 'Cashier', 'Kitchen Staff', 'Shift Supervisor', 'Manager'];
+  for (const name of defaultPositions) {
+    await db.query('INSERT IGNORE INTO job_position (name) VALUES (?)', [name]);
+  }
+  await db.query(
+    "INSERT IGNORE INTO job_position (name) SELECT DISTINCT TRIM(job_position) FROM `user` WHERE job_position IS NOT NULL AND TRIM(job_position) <> ''");
+  await db.query(
+    "INSERT IGNORE INTO department (name) SELECT DISTINCT TRIM(department) FROM `user` WHERE department IS NOT NULL AND TRIM(department) <> ''");
+  const [[rateCount]] = await db.query('SELECT COUNT(*) AS n FROM payroll_rate_set');
+  if (!rateCount.n) {
+    await db.query(
+      'INSERT INTO payroll_rate_set (effective_from, config, notes) VALUES (?, ?, ?)',
+      ['2025-01-01', JSON.stringify(DEFAULT_RATES), 'Initial rates (SSS 5% employee share, PhilHealth 5% total, Pag-IBIG 2%, TRAIN tax table)']
+    );
+    console.log('seeded payroll_rate_set');
+  }
 
   console.log('Migration complete.');
   process.exit(0);

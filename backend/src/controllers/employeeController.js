@@ -1,5 +1,6 @@
 const bcrypt = require('bcryptjs');
 const employeeService = require('../services/employeeService');
+const departmentService = require('../services/departmentService');
 
 const ROLES = ['Admin', 'Staff'];
 const PIN_REGEX = /^\d{4,6}$/;
@@ -75,6 +76,9 @@ async function createEmployee(req, res) {
     if (department !== undefined && (typeof department !== 'string' || department.trim().length > 100)) {
       return res.status(400).json({ message: 'department must be 100 characters or fewer.' });
     }
+    if (department !== undefined && !(await departmentService.isAllowed(department))) {
+      return res.status(400).json({ message: 'Select a department from the available options.' });
+    }
     if (role !== 'Staff' && req.user.role !== 'Admin') {
       return res.status(403).json({ message: 'Only an Admin can create Admin accounts.' });
     }
@@ -127,6 +131,9 @@ async function updateEmployee(req, res) {
     }
     if (changes.department !== undefined && (typeof changes.department !== 'string' || changes.department.trim().length > 100)) {
       return res.status(400).json({ message: 'department must be 100 characters or fewer.' });
+    }
+    if (changes.department !== undefined && !(await departmentService.isAllowed(changes.department))) {
+      return res.status(400).json({ message: 'Select a department from the available options.' });
     }
     for (const key of ['firstName', 'middleName', 'lastName', 'jobPosition', 'department']) {
       if (typeof changes[key] === 'string') changes[key] = changes[key].trim();

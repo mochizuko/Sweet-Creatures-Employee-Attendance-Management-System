@@ -4,6 +4,7 @@ const { authenticate, authorize } = require('../middleware/authMiddleware');
 const { wrap, idParam } = require('../utils/http');
 const promotions = require('../services/promotionService');
 const employeeService = require('../services/employeeService');
+const departmentService = require('../services/departmentService');
 
 const router = express.Router();
 
@@ -11,6 +12,7 @@ router.use(authenticate, authorize('Admin'));
 
 router.get('/', c.listEmployees);
 router.get('/positions', wrap(async (req, res) => res.json({ success: true, data: await employeeService.positions() })));
+router.get('/departments', wrap(async (req, res) => res.json({ success: true, data: await departmentService.list() })));
 router.post('/', c.createEmployee);
 router.get('/:id', c.getEmployee);
 router.patch('/:id', c.updateEmployee);
