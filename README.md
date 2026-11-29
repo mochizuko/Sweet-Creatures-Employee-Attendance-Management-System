@@ -309,7 +309,7 @@ Full request and response details: `docs/API-INTEGRATION.md`.
 | AWS setup and rationale | [`docs/AWS-SETUP-AND-RATIONALE.md`](docs/AWS-SETUP-AND-RATIONALE.md) |
 | CI/CD process | [`docs/CICD-PROCESS.md`](docs/CICD-PROCESS.md) |
 | Live site notes | [`docs/LIVE-SITE.md`](docs/LIVE-SITE.md) |
-| Defense script | [`docs/DEFENSE-SCRIPT.md`](docs/DEFENSE-SCRIPT.md) |
+
 
 The test case document lists every test case with its steps, expected result, status (`PASS`, `FAIL`, `TO RUN`, `NOT RUN`) and evidence, followed by the deployment log and the incident log.
 
