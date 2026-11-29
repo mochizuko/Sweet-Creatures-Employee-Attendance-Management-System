@@ -1,14 +1,16 @@
 # Test Cases and Logs
 
 Sweet Creatures Attendance and Payroll System, deployed on AWS (ap-southeast-2).
-Prepared: November 26, 2026. Environment: live site https://d3qyrpbrdugqq1.cloudfront.net
+Prepared: November 26, 2026. Revised: November 30, 2026 (revision phase: payroll with government dues, Maintenance page, full test flow from log-in to report). Environment: live site https://d3qyrpbrdugqq1.cloudfront.net
 
 ## How to read this document
-- **Summary:** 51 test cases. 31 PASS, 1 NOT RUN, 19 TO RUN: TC-03, TC-04, TC-08, TC-25 and TC-37 to TC-51 (last updated 2026-11-27).
-- **Section 1** lists the test cases. The **Result** column uses:
-  - `PASS (observed)`: seen working on the live site during deployment, as noted in the log.
-  - `NOT RUN`: skipped, with the reason given.
+- **Summary:** 86 test cases. 31 PASS, 1 NOT RUN, 54 TO RUN: TC-03, TC-04, TC-08, TC-25, TC-37 to TC-51 and TC-52 to TC-86 (last updated 2026-11-30). No FAIL recorded yet.
+- **Section 1** lists the test cases in the order a user meets the system: log in, staff, attendance, payroll, cash advances, policy and SOP, maintenance, reports, then security and CI/CD. The **Result** column uses:
+  - `PASS`: run on the live site and the expected result was seen. `PASS (observed)` means it was seen working during deployment, as noted in the log.
+  - `FAIL`: run and the expected result was not seen. Describe what happened in the Evidence column and record the fix in the incident log (Section 3).
   - `TO RUN`: the test is defined but its result has not been recorded yet. Run it on the live site, then replace `TO RUN` with `PASS` or `FAIL`, add the date, and attach a screenshot name in the Evidence column.
+  - `NOT RUN`: skipped, with the reason given.
+- **Before you run TC-52 to TC-86:** deploy the Maintenance update and run the migration task (it creates the rate, position and department tables). Use demo data only.
 - **Section 2** is the deployment and pipeline log (real command output and timestamps).
 - **Section 3** is the incident log (problems found and how each was fixed).
 
@@ -28,7 +30,7 @@ Prepared: November 26, 2026. Environment: live site https://d3qyrpbrdugqq1.cloud
 | ID | Test | Steps | Expected result | Result | Evidence |
 |---|---|---|---|---|---|
 | TC-07 | Staff list from database | Open Staff page | Demo staff (Kaye, Lysa, Trishia, Grace) listed with status | PASS (observed) | Staff list loaded |
-| TC-08 | Add staff | Add Staff, fill the form, save | New account appears in the list | TO RUN | |
+| TC-08 | Add staff | Add Staff, fill the form (choose the department and position from the dropdowns), save | New account appears in the list with the chosen department and position | TO RUN | |
 | TC-09 | Admin PIN reset | Staff page, Reset PIN, enter 4 to 6 digits | Success message. New PIN works at login, old one does not | PASS | Live site, 2026-11-26. PIN reset by admin, login with new PIN |
 | TC-10 | Deactivate and reactivate | Deactivate (confirm), then Reactivate | Status changes Inactive then Active. History is kept | PASS | Live site, 2026-11-26. Deactivate then reactivate |
 | TC-11 | PIN validation | Reset PIN with 3 digits or letters | Rejected with "PIN must be 4 to 6 digits" | PASS | Live site, 2026-11-26. Short PIN rejected |
@@ -93,6 +95,69 @@ Prepared: November 26, 2026. Environment: live site https://d3qyrpbrdugqq1.cloud
 | TC-49 | Finalized period protected | Promote with an effective date on or before the end of the last finalized cutoff | Refused: payroll for that date is already finalized | TO RUN | |
 | TC-50 | Own admin role protected | Promote / Edit your own account and set the role to Staff | Refused: "You cannot remove your own Admin role." | TO RUN | |
 | TC-51 | Rejected overtime still pays regular hours | Reject an overtime-pending item in Flagged Entries, then Compute payroll | That day is included in payroll with its regular hours only | TO RUN | |
+
+### Attendance rules: overnight shifts and filters
+| ID | Test | Steps | Expected result | Result | Evidence |
+|---|---|---|---|---|---|
+| TC-52 | Old open shift does not block time-in | Use a staff account whose last shift from yesterday has no time-out and started more than 16 hours ago. Open the staff app and Time In | Time-in is recorded. The old shift shows as "Missed Time Out" (Pending) when the admin opens Flagged Entries | TO RUN | |
+| TC-53 | Shift past midnight can be closed | Time in late in the evening, then Time Out after midnight (before the end of the next day) | Time-out is saved on the original record. Hours are counted across midnight (no negative or zero hours) | TO RUN | |
+| TC-54 | Stale shift cannot be closed by staff | Try Time Out on a shift that is more than one day old (needs an old open record) | Refused: "This shift is no longer active. Ask an administrator to review it." | TO RUN | |
+| TC-55 | Attendance Logs filters | Attendance Logs page: filter by date range, department, position and status | Only matching rows are shown. Clearing the filters shows all rows again | TO RUN | |
+| TC-56 | Absence search rules | Attendance Logs, status Absent: search with no dates, then with a range longer than 90 days | No dates: "Choose a date or date range to search absences." Over 90 days: "Absent attendance can be searched for up to 90 days at a time." | TO RUN | |
+
+### Payroll: government dues (SSS, PhilHealth, Pag-IBIG, tax)
+Reference calculation used below (current default rates, standard shift 8 hours, 26 working days per month): monthly salary = hourly rate x 8 x 26. SSS = 5% of the monthly salary credit (salary rounded up to the next 500, minimum 5,000, maximum 35,000) divided by 2 for a semi-monthly cut-off. PhilHealth = 5% of the monthly salary (floor 10,000, ceiling 100,000), employee half, divided by 2. Pag-IBIG = 2% of the monthly salary (maximum base 10,000) divided by 2. Withholding tax uses the semi-monthly table on the pay left after those three.
+
+| Hourly rate | Monthly salary | SSS | PhilHealth | Pag-IBIG |
+|---|---|---|---|---|
+| 90 | 18,720 | 475.00 | 234.00 | 100.00 |
+| 95 | 19,760 | 500.00 | 247.00 | 100.00 |
+| 100 | 20,800 | 525.00 | 260.00 | 100.00 |
+
+| ID | Test | Steps | Expected result | Result | Evidence |
+|---|---|---|---|---|---|
+| TC-57 | Government lines on a payslip | Payroll page, choose a cut-off with attendance, Compute. Open a payslip | The payslip lists SSS, PhilHealth and Pag-IBIG deduction lines (and Withholding tax when the taxable pay is above the first bracket) | TO RUN | |
+| TC-58 | Hand calculation matches | For one staff member, compare the SSS, PhilHealth and Pag-IBIG lines with the reference table above | Amounts match the table for that hourly rate (to the centavo) | TO RUN | |
+| TC-59 | No work, no dues | Compute a cut-off where one staff member has no approved attendance | That person's payslip has no SSS, PhilHealth, Pag-IBIG or tax lines | TO RUN | |
+| TC-60 | Net pay formula | On any computed payslip, add up the lines | Net pay = basic pay + overtime + manual earnings - late/undertime - SSS - PhilHealth - Pag-IBIG - tax - manual deductions - cash advance | TO RUN | |
+| TC-61 | Staff sees the lines | After Finalize, open Payslips in the staff app | The same SSS, PhilHealth, Pag-IBIG and tax lines and the same net pay as the admin payslip | TO RUN | |
+
+### Payroll: adjustments and finalize safeguards
+| ID | Test | Steps | Expected result | Result | Evidence |
+|---|---|---|---|---|---|
+| TC-62 | Add a manual earning | Open a draft payslip, add an earning (for example Allowance 500) | Line appears, gross and net pay go up, withholding tax is recalculated | TO RUN | |
+| TC-63 | Add a manual deduction | Add a deduction with a description and amount | Line appears and net pay goes down. An amount above the available pay is refused | TO RUN | |
+| TC-64 | Remove lines | Remove the manual line you added, then try to remove an SSS line | Manual line is removed. The SSS line cannot be removed ("Only manual or recurring line items can be removed.") | TO RUN | |
+| TC-65 | Finalize blocked by flagged attendance | Leave one Pending flagged item inside the cut-off, press Finalize | Blocked with a message to resolve flagged attendance. Nothing is finalized | TO RUN | |
+| TC-66 | Finalize blocked until all payslips exist | Add a new staff member after Compute, press Finalize | Blocked: generate payslips for every active employee first | TO RUN | |
+| TC-67 | Below minimum wage blocked | Set one staff hourly rate below the minimum daily wage (Promote / Edit), Compute, press Finalize | That payslip shows "Below minimum wage" and Finalize is blocked until the rate is corrected | TO RUN | |
+| TC-68 | Finalized payslip is locked | After Finalize, try to add a line or edit the payslip | Refused: finalized payslips cannot be edited | TO RUN | |
+| TC-69 | Payroll page filters | Payroll page: filter by department, position, status and search by name | Only matching payslips are shown. The register and totals follow the filter | TO RUN | |
+| TC-70 | Cash advance repayment | Approve an advance larger than one cut-off's available pay, Compute and Finalize | The deduction is limited to the available pay. The rest stays as a balance for the next cut-off (repaid amount increases) | TO RUN | |
+
+### Maintenance (admin only)
+| ID | Test | Steps | Expected result | Result | Evidence |
+|---|---|---|---|---|---|
+| TC-71 | Admin-only access | Without a token and then with a staff token, call `GET /api/maintenance/rates` | No token: `401`. Staff token: `403`. Admin token: `200` | TO RUN | |
+| TC-72 | Maintenance page and seeded rates | Log in as admin, open Maintenance, tab Government Contributions | Sidebar has Maintenance. History shows one version marked Current (SSS 5%, PhilHealth 5%, Pag-IBIG 1% / 2%) | TO RUN | |
+| TC-73 | Save a future rate version | Change one value, set Starts on to a future date, Save New Rate Version | New row marked Upcoming. The current version stays Current. Payroll for the open cut-off is unchanged | TO RUN | |
+| TC-74 | Invalid rates rejected | Enter an SSS rate of 500 (instead of 5), or put the tax brackets out of order, then Save | Refused with a clear message. Nothing is saved | TO RUN | |
+| TC-75 | Version applies by cut-off date | Save a version that starts on or before a cut-off's end date with a different SSS rate, then Compute that cut-off | The payslip SSS line uses the new rate. A cut-off that ended before the start date still uses the older version | TO RUN | |
+| TC-76 | Finalized payslips unchanged | Save a new rate version, open a finalized payslip from an earlier cut-off | Its amounts are exactly as before | TO RUN | |
+| TC-77 | Add a position | Positions tab, add "Baker" | Appears in the table as Active. It is offered in Add Staff and Promote / Edit | TO RUN | |
+| TC-78 | Duplicate position refused | Add "Baker" again (or "baker") | Refused: "That position already exists." | TO RUN | |
+| TC-79 | Deactivate a position | Deactivate a position used by staff (confirm the prompt) | Status Inactive. It no longer appears in the dropdowns. Staff who already hold it keep it | TO RUN | |
+| TC-80 | Add a department | Departments tab, add "Front of House", then Add Staff and pick it | Department appears in the Add Staff dropdown. The new staff row shows it | TO RUN | |
+| TC-81 | Deactivate a department | Deactivate a department | Status Inactive. It no longer appears in the Add Staff dropdown | TO RUN | |
+| TC-82 | Link to policy and schedule | Maintenance page, click Attendance Policy and Time-In Schedule | Opens the Attendance Policy page with the policy and schedule forms | TO RUN | |
+
+### Reports
+| ID | Test | Steps | Expected result | Result | Evidence |
+|---|---|---|---|---|---|
+| TC-83 | Print the payroll register | Payroll page, a computed cut-off, Print payroll register | Print preview shows the register: every staff member with earnings, SSS, PhilHealth, Pag-IBIG, tax, other deductions and net pay, with totals | TO RUN | |
+| TC-84 | Register blocked before Compute | Choose a cut-off that has not been computed, press Print payroll register | Message: compute payroll for this cut-off before printing the payroll register | TO RUN | |
+| TC-85 | Print one payslip | Open a payslip, press Print payslip | Print preview shows that employee's payslip with all earning and deduction lines | TO RUN | |
+| TC-86 | Staff sees finalized payslips only | Compute but do not finalize, then check Payslips in the staff app. Finalize and check again | Before Finalize: the new payslip is not listed. After Finalize: it is listed with the same values as the admin payslip | TO RUN | |
 
 ### CI/CD
 | ID | Test | Steps | Expected result | Result | Evidence |
