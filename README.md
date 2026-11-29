@@ -28,7 +28,6 @@
 - [System Architecture](#system-architecture)
 - [Project Structure](#project-structure)
 - [Getting Started](#getting-started)
-- [Test Accounts](#test-accounts)
 - [User Roles & Permissions](#user-roles--permissions)
 - [Usage Guide](#usage-guide)
 - [API Overview](#api-overview)
@@ -218,16 +217,6 @@ node src/scripts/createAdmin.js <username> <email> <4-6 digit pin>
 ## After every schema change
 
 Run `node src/scripts/migrate.js` once. It is safe to run again. The migration also creates the Maintenance tables and seeds the default contribution rates, positions and departments.
-
----
-
-<a id="test-accounts"></a>
-
-# Test Accounts
-
-Login credentials are **not stored in this repository**. The admin username and PIN, and the shared PIN for the demo staff accounts, are given to the evaluator separately.
-
-Demo staff (created by `seedDemo.js`): Kaye, Lysa, Trishia and Grace.
 
 ---
 
