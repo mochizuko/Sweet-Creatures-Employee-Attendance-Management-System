@@ -3,6 +3,7 @@
 const db = require('../config/db');
 const { AppError } = require('../utils/http');
 const { manilaParts, round2 } = require('../utils/time');
+const positionService = require('./positionService');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const pad = (n) => String(n).padStart(2, '0');
@@ -56,6 +57,9 @@ async function promote(userId, input = {}, actor = {}) {
 
   const position = input.jobPosition === undefined || input.jobPosition === null ? null : String(input.jobPosition).trim();
   if (position !== null && (!position || position.length > 100)) throw new AppError('Position must be 1 to 100 characters.');
+  if (position !== null && !(await positionService.isAllowed(position))) {
+    throw new AppError('Select a position from the available options.');
+  }
 
   let rate = null;
   if (input.hourlyRate !== undefined && input.hourlyRate !== null && input.hourlyRate !== '') {

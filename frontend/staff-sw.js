@@ -1,5 +1,5 @@
-const CACHE = 'sc-staff-v11';
-const SHELL = ['staff-index.html', 'staff-style.css', 'staff-api.js', 'staff-app.js', 'assets/staff-manifest.webmanifest', 'assets/staff-icon.svg'];
+const CACHE = 'sc-staff-v14';
+const SHELL = ['staff-index.html', 'staff-style.css', 'title-case.js', 'staff-api.js', 'staff-app.js', 'assets/staff-manifest.webmanifest', 'assets/staff-icon.svg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

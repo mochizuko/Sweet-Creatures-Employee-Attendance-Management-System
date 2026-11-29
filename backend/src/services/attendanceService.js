@@ -2,7 +2,7 @@ const db = require('../config/db');
 const policyService = require('./policyService');
 const scheduleService = require('./scheduleService');
 const { AppError } = require('../utils/http');
-const { manilaParts, toIso, minutesOf, round2, addDays, workedHours } = require('../utils/time');
+const { manilaParts, toIso, minutesOf, secs, round2, addDays, isWeekday, workedHours } = require('../utils/time');
 
 const ACTIONS = ['time_in', 'break_start', 'break_end', 'time_out'];
 const MAX_PHOTO_CHARS = 1500000;
@@ -16,10 +16,13 @@ const hhmm = (t) => (t ? String(t).slice(0, 5) : null);
 function eventShape(rec, action, clientId, userId, withFlag) {
   const t = { time_in: rec.time_in, break_start: rec.break_start, break_end: rec.return_from_break, time_out: rec.time_out }[action];
   const flag = withFlag ? flagOf(rec) : null;
+  const eventDate = t && rec.time_in && secs(t) < secs(rec.time_in)
+    ? addDays(String(rec.attendance_date).slice(0, 10), 1)
+    : String(rec.attendance_date).slice(0, 10);
   return {
     clientId,
     staffId: String(userId),
-    date: rec.attendance_date,
+    date: eventDate,
     action,
     timestamp: toIso(rec.attendance_date, t),
     status: action === 'time_in' ? (rec.status === 'Late' ? 'late' : 'ontime') : null,
@@ -64,10 +67,18 @@ async function recordEvent(user, input = {}) {
   const conn = await db.getConnection();
   try {
     await conn.beginTransaction();
+    const [[account]] = await conn.query('SELECT user_id FROM `user` WHERE user_id = ? FOR UPDATE', [user.id]);
+    if (!account) throw new AppError('Employee account not found.', 404, 'invalid');
 
     // Same clientId sent twice (retry after a dropped connection) -> return the saved result.
-    const [dupe] = await conn.query('SELECT record_id FROM attendance_event WHERE client_id = ?', [clientId]);
+    const [dupe] = await conn.query(
+      `SELECT e.record_id, e.action, r.user_id
+         FROM attendance_event e JOIN attendance_record r ON r.record_id = e.record_id
+        WHERE e.client_id = ?`, [clientId]);
     if (dupe.length) {
+      if (dupe[0].user_id !== user.id || dupe[0].action !== action) {
+        throw new AppError('This attendance event ID was already used.', 409, 'invalid');
+      }
       const [[r]] = await conn.query('SELECT * FROM attendance_record WHERE record_id = ?', [dupe[0].record_id]);
       await conn.rollback();
       return eventShape(r, action, clientId, user.id, true);
@@ -77,6 +88,13 @@ async function recordEvent(user, input = {}) {
     let recordId;
 
     if (action === 'time_in') {
+      // Only a shift from yesterday or today can still be active (a shift may run past midnight).
+      // Older open records are "Missed Time Out" items for the owner to review. They must not block a new time in,
+      // because the staff member can no longer time out of them (see "This shift is no longer active" below).
+      const [active] = await conn.query(
+        'SELECT record_id FROM attendance_record WHERE user_id = ? AND time_in IS NOT NULL AND time_out IS NULL AND attendance_date >= ? FOR UPDATE',
+        [user.id, addDays(date, -1)]);
+      if (active.length) throw new AppError('You already have an active shift. Time out first.', 409, 'invalid');
       const [ex] = await conn.query(
         'SELECT record_id FROM attendance_record WHERE user_id = ? AND attendance_date = ? FOR UPDATE', [user.id, date]);
       if (ex.length) throw new AppError('You already timed in today.', 409, 'invalid');
@@ -102,6 +120,11 @@ async function recordEvent(user, input = {}) {
       const open = rows[0];
       if (!open) throw new AppError('Time in first.', 409, 'invalid');
       recordId = open.record_id;
+      const shiftDate = String(open.attendance_date).slice(0, 10);
+      const nextDate = addDays(shiftDate, 1);
+      if (date < shiftDate || date > nextDate) {
+        throw new AppError('This shift is no longer active. Ask an administrator to review it.', 409, 'invalid');
+      }
 
       if (action === 'break_start') {
         if (open.break_start) throw new AppError('You can’t start a break right now.', 409, 'invalid');
@@ -111,19 +134,25 @@ async function recordEvent(user, input = {}) {
         await conn.query('UPDATE attendance_record SET return_from_break = ? WHERE record_id = ?', [time, recordId]);
       } else {
         if (open.break_start && !open.return_from_break) throw new AppError('Finish your break before timing out.', 409, 'invalid');
-        let hours = workedHours(open.time_in, time, open.break_start, open.return_from_break);
+        const dayOffset = date === nextDate ? 1 : 0;
+        const elapsed = secs(time) - secs(open.time_in) + dayOffset * 86400;
+        if (elapsed <= 0) throw new AppError('Time out must be later than time in.', 409, 'invalid');
+        let hours = workedHours(open.time_in, time, open.break_start, open.return_from_break, dayOffset);
 
         // Time-outs after the regular time-out (plus grace): hours past it are held as overtime pending approval.
         let otPending = 0;
-        const shiftDate = scheduleService.ymd(open.attendance_date);
         const schedule = await scheduleService.forDate(shiftDate, conn);
-        if (schedule && schedule.regularTimeOut && date === shiftDate
-            && scheduleService.minutes(open.time_in) < scheduleService.minutes(schedule.regularTimeOut)
-            && scheduleService.minutes(time) > scheduleService.minutes(schedule.regularTimeOut) + schedule.otGraceMinutes) {
-          const regular = workedHours(open.time_in, schedule.regularTimeOut, open.break_start, open.return_from_break);
+        if (schedule && schedule.regularTimeOut) {
+          const regularDayOffset = secs(schedule.regularTimeOut) <= secs(open.time_in) ? 1 : 0;
+          const regularDate = regularDayOffset ? nextDate : shiftDate;
+          const afterRegular = date > regularDate
+            || (date === regularDate && scheduleService.minutes(time) > scheduleService.minutes(schedule.regularTimeOut) + schedule.otGraceMinutes);
+          if (afterRegular) {
+            const regular = workedHours(open.time_in, schedule.regularTimeOut, open.break_start, open.return_from_break, regularDayOffset);
           if (Number.isFinite(regular) && regular >= 0 && hours > regular) {
             otPending = round2(hours - regular);
             hours = round2(regular);
+          }
           }
         }
 
@@ -300,23 +329,90 @@ async function photos(recordId) {
   return rows.map((p) => ({ id: p.photo_id, type: p.photo_type, capturedAt: p.captured_at, data: p.photo_data }));
 }
 
-// Plain history list (admin), filterable by date range / staff member.
-async function list({ date_from, date_to, user_id } = {}) {
+// Plain history list (admin), filterable by employee, department, position, date and status.
+async function list({ date_from, date_to, user_id, employee_id, department, position, name, search, status } = {}) {
+  const from = date_from || '';
+  const to = date_to || '';
+  if ((from && !DATE_RE.test(from)) || (to && !DATE_RE.test(to))) throw new AppError('Dates must be YYYY-MM-DD.', 400);
+  if (from && to && from > to) throw new AppError('date_from must be on or before date_to.', 400);
+  const employeeId = employee_id || user_id;
+  if (employeeId && (!/^\d+$/.test(String(employeeId)) || Number(employeeId) < 1)) {
+    throw new AppError('employee_id must be a positive integer.', 400);
+  }
+  const acceptedStatuses = ['Present', 'OnTime', 'Late', 'Incomplete', 'Flagged', 'Absent'];
+  if (status && !acceptedStatuses.includes(status)) throw new AppError('Unsupported attendance status.', 400);
+
+  if (status === 'Absent') {
+    if (!from && !to) throw new AppError('Choose a date or date range to search absences.', 400);
+    const start = from || to;
+    const end = to || from;
+    const days = Math.floor((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000);
+    if (days > 90) throw new AppError('Absent attendance can be searched for up to 90 days at a time.', 400);
+    const where = ["u.account_role = 'Staff'"];
+    const params = [];
+    if (employeeId) { where.push('u.user_id = ?'); params.push(Number(employeeId)); }
+    if (department) { where.push('u.department = ?'); params.push(String(department).slice(0, 100)); }
+    if (position) { where.push('u.job_position = ?'); params.push(String(position).slice(0, 100)); }
+    const query = String(search || name || '').trim();
+    if (query) {
+      where.push("(u.first_name LIKE ? OR u.middle_name LIKE ? OR u.last_name LIKE ? OR u.username LIKE ? OR CAST(u.user_id AS CHAR) = ?)");
+      const like = `%${query.slice(0, 100)}%`;
+      params.push(like, like, like, like, query);
+    }
+    const [staff] = await db.query(
+      `SELECT u.user_id, u.first_name, u.middle_name, u.last_name, u.job_position, u.department, DATE(u.created_at) AS joined
+         FROM \`user\` u WHERE ${where.join(' AND ')} ORDER BY u.last_name, u.first_name`, params);
+    const [records] = await db.query(
+      'SELECT user_id, attendance_date FROM attendance_record WHERE attendance_date BETWEEN ? AND ?',
+      [start, end]);
+    const present = new Set(records.map((r) => `${r.user_id}|${String(r.attendance_date).slice(0, 10)}`));
+    const today = manilaParts().date;
+    const rows = [];
+    for (let date = start; date <= end && date < today; date = addDays(date, 1)) {
+      if (!isWeekday(date)) continue;
+      for (const employee of staff) {
+        if (String(employee.joined).slice(0, 10) > date || present.has(`${employee.user_id}|${date}`)) continue;
+        rows.push({
+          id: null, userId: employee.user_id,
+          name: fullName(employee), department: employee.department || '',
+          position: employee.job_position || '', date, timeIn: null, timeOut: null,
+          hours: null, overtime: 0, undertime: 0, status: 'Absent', review: null, reason: null,
+        });
+      }
+    }
+    return rows.sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name)).slice(0, 500);
+  }
+
   const where = [];
   const params = [];
-  if (DATE_RE.test(date_from || '')) { where.push('ar.attendance_date >= ?'); params.push(date_from); }
-  if (DATE_RE.test(date_to || '')) { where.push('ar.attendance_date <= ?'); params.push(date_to); }
-  if (user_id) { where.push('ar.user_id = ?'); params.push(Number(user_id)); }
+  if (from) { where.push('ar.attendance_date >= ?'); params.push(from); }
+  if (to) { where.push('ar.attendance_date <= ?'); params.push(to); }
+  if (employeeId) { where.push('ar.user_id = ?'); params.push(Number(employeeId)); }
+  if (department) { where.push('u.department = ?'); params.push(String(department).slice(0, 100)); }
+  if (position) { where.push('u.job_position = ?'); params.push(String(position).slice(0, 100)); }
+  const query = String(search || name || '').trim();
+  if (query) {
+    where.push("(u.first_name LIKE ? OR u.middle_name LIKE ? OR u.last_name LIKE ? OR u.username LIKE ? OR CAST(u.user_id AS CHAR) = ?)");
+    const like = `%${query.slice(0, 100)}%`;
+    params.push(like, like, like, like, query);
+  }
+  if (status === 'Present') where.push("ar.time_in IS NOT NULL");
+  if (status === 'OnTime') where.push("ar.status = 'OnTime'");
+  if (status === 'Late') where.push("ar.status = 'Late'");
+  if (status === 'Incomplete') where.push('ar.time_in IS NOT NULL AND ar.time_out IS NULL');
+  if (status === 'Flagged') where.push("ar.review_status = 'Pending'");
   const [rows] = await db.query(
-    `SELECT ar.*, u.first_name, u.middle_name, u.last_name
+    `SELECT ar.*, u.first_name, u.middle_name, u.last_name, u.job_position, u.department
        FROM attendance_record ar JOIN \`user\` u ON u.user_id = ar.user_id
        ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
       ORDER BY ar.attendance_date DESC, u.last_name LIMIT 500`, params);
   return rows.map((r) => ({
     id: r.record_id, userId: r.user_id, name: fullName(r), date: r.attendance_date,
+    department: r.department || '', position: r.job_position || '',
     timeIn: hhmm(r.time_in), timeOut: hhmm(r.time_out), hours: r.total_hours_worked != null ? Number(r.total_hours_worked) : null,
     overtime: Number(r.overtime_hours), undertime: Number(r.undertime_hours),
-    status: r.status, review: r.review_status, reason: r.flag_reason,
+    status: r.review_status === 'Pending' ? 'Flagged' : r.time_in && !r.time_out ? 'Incomplete' : r.status,
+    review: r.review_status, reason: r.flag_reason,
   }));
 }
 

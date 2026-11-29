@@ -1,7 +1,8 @@
 const db = require('../config/db');
+const positionService = require('./positionService');
 
 const FIELDS = `user_id, account_role, first_name, middle_name, last_name, username,
-  email, job_position, hourly_rate, account_status, failed_pin_attempts, created_at`;
+  email, job_position, department, hourly_rate, account_status, failed_pin_attempts, created_at`;
 
 const COLUMNS = {
   firstName: 'first_name',
@@ -9,6 +10,7 @@ const COLUMNS = {
   lastName: 'last_name',
   email: 'email',
   jobPosition: 'job_position',
+  department: 'department',
   hourlyRate: 'hourly_rate',
   role: 'account_role',
 };
@@ -45,10 +47,10 @@ async function create(u) {
   const [result] = await db.query(
     `INSERT INTO \`user\`
       (account_role, first_name, middle_name, last_name, username, email,
-       pin_hash, job_position, hourly_rate)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       pin_hash, job_position, department, hourly_rate)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [u.role, u.firstName, u.middleName || null, u.lastName, u.username,
-     u.email, u.pinHash, u.jobPosition || null, u.hourlyRate ?? null]
+     u.email, u.pinHash, u.jobPosition || null, u.department || null, u.hourlyRate ?? null]
   );
   return result.insertId;
 }
@@ -83,4 +85,4 @@ async function resetPin(id, pinHash) {
   );
 }
 
-module.exports = { list, getById, create, update, setStatus, resetPin };
+module.exports = { list, getById, create, update, setStatus, resetPin, positions: positionService.list, isAllowedPosition: positionService.isAllowed };

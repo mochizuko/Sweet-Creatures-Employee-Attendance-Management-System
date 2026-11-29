@@ -17,6 +17,7 @@ async function addColumn(table, col, ddl) {
 async function main() {
   // Staff can be deactivated (the admin page already offers this)
   await db.query("ALTER TABLE `user` MODIFY `account_status` ENUM('Active','Locked','Inactive') NOT NULL DEFAULT 'Active'");
+  await addColumn('user', 'department', 'VARCHAR(100) NULL');
 
   // Attendance: punctuality stays in `status`; review of flagged records gets its own columns
   await addColumn('attendance_record', 'review_status', "ENUM('None','Pending','Approved','Rejected') NOT NULL DEFAULT 'None'");
@@ -49,12 +50,32 @@ async function main() {
   // Cash advances: admin approves before payroll deducts them
   await db.query("ALTER TABLE `cash_advance` MODIFY `status` ENUM('Pending','Approved','Deducted','Rejected') NOT NULL DEFAULT 'Pending'");
   await addColumn('cash_advance', 'notes', 'VARCHAR(255) NULL');
+  await addColumn('cash_advance', 'repaid_amount', "DECIMAL(10,2) NOT NULL DEFAULT 0.00");
 
   // Payslip breakdown (basic pay, overtime pay and late/undertime deduction)
   await addColumn('payslip', 'basic_pay', 'DECIMAL(10,2) NOT NULL DEFAULT 0.00');
   await addColumn('payslip', 'overtime_pay', 'DECIMAL(10,2) NOT NULL DEFAULT 0.00');
   await addColumn('payslip', 'late_undertime_minutes', 'INT NOT NULL DEFAULT 0');
   await addColumn('payslip', 'late_undertime_deduction', 'DECIMAL(10,2) NOT NULL DEFAULT 0.00');
+  await db.query("ALTER TABLE `payslip` MODIFY `status` ENUM('Draft','Generated','Finalized') NOT NULL DEFAULT 'Draft'");
+  await db.query(`CREATE TABLE IF NOT EXISTS payslip_line_item (
+    line_item_id INT AUTO_INCREMENT PRIMARY KEY,
+    payslip_id INT NOT NULL,
+    item_type ENUM('earning','deduction') NOT NULL,
+    category VARCHAR(60) NOT NULL,
+    description VARCHAR(255) NOT NULL DEFAULT '',
+    amount DECIMAL(10,2) NOT NULL,
+    source_type VARCHAR(24) NOT NULL DEFAULT 'manual',
+    source_id INT NULL,
+    source_key VARCHAR(120) NULL,
+    is_recurring TINYINT(1) NOT NULL DEFAULT 0,
+    taxable TINYINT(1) NOT NULL DEFAULT 1,
+    created_by_user_id INT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_payslip_line_source (payslip_id, source_key),
+    KEY ix_payslip_line_source (source_type, source_id),
+    CONSTRAINT fk_payslip_line_item_payslip FOREIGN KEY (payslip_id) REFERENCES payslip (payslip_id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
 
   // Time-in schedule: opening time and regular time-out by date range (no end date = until changed)
   await db.query(`CREATE TABLE IF NOT EXISTS attendance_schedule (

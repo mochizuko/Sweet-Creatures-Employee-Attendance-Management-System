@@ -22,6 +22,8 @@ router.get('/cutoffs', requireAdmin, c.listCutoffs);
 router.post('/cutoffs/:cutoffId/generate', requireAdmin, c.generate);
 router.get('/cutoffs/:cutoffId/payslips', requireAdmin, c.listCutoffPayslips);
 router.post('/cutoffs/:cutoffId/finalize', requireAdmin, c.finalize);
+router.post('/payslips/:payslipId/line-items', requireAdmin, c.addLineItem);
+router.delete('/payslips/:payslipId/line-items/:lineItemId', requireAdmin, c.removeLineItem);
 router.patch('/payslips/:payslipId', requireAdmin, c.updateDraft);
 
 module.exports = router;

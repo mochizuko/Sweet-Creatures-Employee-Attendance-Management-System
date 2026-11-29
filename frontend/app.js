@@ -8,6 +8,7 @@ const API_BASE_URL = isLocalPreview
 const TOKEN_KEY = 'sweet-creatures-session-token';
 const STAFF_SESSION_KEY = 'sc_staff_session';
 const STAFF_HOME = 'staff-index.html';
+window.SCTextCase.observe(document.body, '.staff-table td:nth-child(2), .staff-table td:nth-child(8)');
 
 const WAGE_TABLES = [
   { region: 'NCR', category: 'nonAgriculture', dailyMinimum: 755, effectiveDate: '2026-09-26', order: 'NCR-28' },
@@ -21,7 +22,9 @@ const STATUS_LABEL = { OnTime: 'On time' };
 
 const state = {
   staff: [],
+  positions: [],
   day: null,
+  attendanceLogs: [],
   flagged: [],
   cash: [],
   policy: null,
@@ -80,6 +83,7 @@ function mapEmployee(employee) {
     name: [employee.first_name, employee.middle_name, employee.last_name].filter(Boolean).join(' '),
     username: employee.username,
     role: employee.account_role,
+    department: employee.department || '',
     position: employee.job_position || '',
     rate: employee.hourly_rate ?? 0,
     hired: employee.created_at ? String(employee.created_at).slice(0, 10) : '',
@@ -150,6 +154,37 @@ async function loadEmployees() {
   state.staff = result.rows.map(mapEmployee);
   renderStaff();
   renderCashStaffOptions();
+  renderEmployeeFilters();
+}
+async function loadPositions() {
+  const result = await apiRequest('/employees/positions');
+  if (!Array.isArray(result.data)) throw new Error('The backend returned an invalid position list.');
+  state.positions = result.data;
+  renderPositionOptions();
+}
+function renderPositionOptions() {
+  const selectIds = ['#staff-form [name="position"]', '#promote-form [name="position"]', '#attendance-position', '#payroll-position'];
+  for (const selector of selectIds) {
+    const select = document.querySelector(selector);
+    if (!select) continue;
+    const current = select.value;
+    const first = select.options[0]?.outerHTML || '';
+    select.innerHTML = first + state.positions.map(position =>
+      `<option value="${escapeHtml(position)}">${escapeHtml(position)}</option>`
+    ).join('');
+    if (state.positions.includes(current)) select.value = current;
+  }
+}
+function renderEmployeeFilters() {
+  const departments = [...new Set(state.staff.map(person => person.department).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  for (const selector of ['#attendance-department', '#payroll-department']) {
+    const select = document.querySelector(selector);
+    const current = select.value;
+    select.innerHTML = '<option value="">All departments</option>' + departments.map(department =>
+      `<option value="${escapeHtml(department)}">${escapeHtml(department)}</option>`
+    ).join('');
+    if (departments.includes(current)) select.value = current;
+  }
 }
 async function loadDay(date) {
   const picker = document.querySelector('#day-picker');
@@ -161,6 +196,27 @@ async function loadDay(date) {
   picker.max = manilaToday();
   renderAttendance();
   renderSummary();
+}
+async function loadAttendanceLogs() {
+  const params = new URLSearchParams();
+  const fields = {
+    search: '#attendance-search',
+    employee_id: '#attendance-employee-id',
+    department: '#attendance-department',
+    position: '#attendance-position',
+    date_from: '#attendance-date-from',
+    date_to: '#attendance-date-to',
+    status: '#attendance-status'
+  };
+  for (const [key, selector] of Object.entries(fields)) {
+    const value = document.querySelector(selector).value.trim();
+    if (value) params.set(key, value);
+  }
+  const query = params.toString();
+  const result = await apiRequest(`/attendance${query ? `?${query}` : ''}`);
+  if (!Array.isArray(result.data)) throw new Error('The backend returned an invalid attendance log.');
+  state.attendanceLogs = result.data;
+  renderAttendanceLogs();
 }
 async function loadFlagged() {
   state.flagged = (await apiRequest('/attendance/flagged')).data;
@@ -221,7 +277,7 @@ async function loadPayroll() {
   renderPayroll();
 }
 async function loadAll() {
-  await Promise.all([loadEmployees(), loadDay(), loadFlagged(), loadCash(), loadPolicies(), loadCutoffs(), loadSops(), loadSchedules()]);
+  await Promise.all([loadEmployees(), loadPositions(), loadDay(), loadFlagged(), loadCash(), loadPolicies(), loadCutoffs(), loadSops(), loadSchedules()]);
   await loadPayroll();
   updateCashAdvanceLimit();
 }
@@ -288,10 +344,22 @@ function staffActions(person) {
 function renderStaff() {
   document.querySelector('#staff-rows').innerHTML = state.staff.length
     ? state.staff.map(person =>
-      `<tr data-id="${escapeHtml(person.id)}" data-status="${escapeHtml(person.status)}"><td>${escapeHtml(person.name)}</td><td>${escapeHtml(person.username)}</td><td>${escapeHtml(person.role)}</td><td>${escapeHtml(person.position)}</td><td>PHP ${formatAmount(person.rate)}</td><td>${escapeHtml(person.hired)}</td><td>${escapeHtml(person.email)}</td><td><span class="badge badge-${badgeClass[person.status] || 'neutral'}">${escapeHtml(person.status)}</span></td><td>${staffActions(person)}</td></tr>`
+      `<tr data-id="${escapeHtml(person.id)}" data-status="${escapeHtml(person.status)}"><td>${escapeHtml(person.name)}</td><td>${escapeHtml(person.username)}</td><td>${escapeHtml(person.role)}</td><td>${escapeHtml(person.department || '--')}</td><td>${escapeHtml(person.position)}</td><td>PHP ${formatAmount(person.rate)}</td><td>${escapeHtml(person.hired)}</td><td>${escapeHtml(person.email)}</td><td><span class="badge badge-${badgeClass[person.status] || 'neutral'}">${escapeHtml(person.status)}</span></td><td>${staffActions(person)}</td></tr>`
     ).join('')
-    : '<tr><td colspan="9">No employee accounts found.</td></tr>';
+    : '<tr><td colspan="10">No employee accounts found.</td></tr>';
   applyFilter(document.querySelector('[data-filter-group="staff"]'));
+}
+
+function renderAttendanceLogs() {
+  const rows = document.querySelector('#attendance-log-rows');
+  rows.innerHTML = state.attendanceLogs.length
+    ? state.attendanceLogs.map(entry => {
+      const badge = entry.status === 'OnTime' ? 'green' : entry.status === 'Late' ? 'gold'
+        : entry.status === 'Flagged' ? 'red' : 'neutral';
+      return `<tr><td>${escapeHtml(entry.userId)}</td><td>${escapeHtml(entry.name)}</td><td>${escapeHtml(entry.department || '--')}</td><td>${escapeHtml(entry.position || '--')}</td><td>${escapeHtml(formatDate(entry.date))}</td><td>${escapeHtml(entry.timeIn || '--')}</td><td>${escapeHtml(entry.timeOut || '--')}</td><td>${entry.hours == null ? '--' : formatAmount(entry.hours)}</td><td><span class="badge badge-${badge}">${escapeHtml(entry.status)}</span></td><td>${escapeHtml(entry.review || '--')}</td><td>${escapeHtml(entry.reason || '--')}</td></tr>`;
+    }).join('')
+    : '<tr><td colspan="11">No attendance records match these filters.</td></tr>';
+  document.querySelector('#attendance-log-count').textContent = `${state.attendanceLogs.length} record${state.attendanceLogs.length === 1 ? '' : 's'} shown (maximum 500).`;
 }
 
 function renderFlagged() {
@@ -310,11 +378,11 @@ function renderCashAdvances() {
   const open = state.cash.filter(entry => ['Pending', 'Approved'].includes(entry.status));
   document.querySelector('#cash-active-count').textContent = open.length;
   document.querySelector('#cash-pending-count').textContent = state.cash.filter(entry => entry.status === 'Pending').length;
-  document.querySelector('#cash-outstanding-total').textContent = formatPeso(open.reduce((total, entry) => total + Number(entry.amount), 0));
+  document.querySelector('#cash-outstanding-total').textContent = formatPeso(open.reduce((total, entry) => total + Number(entry.outstanding ?? entry.amount), 0));
   document.querySelector('#cash-rows').innerHTML = state.cash.map(entry => {
     const badge = entry.status === 'Approved' ? 'green' : entry.status === 'Deducted' ? 'dark' : entry.status === 'Rejected' ? 'red' : 'gold';
     const id = escapeHtml(entry.id);
-    return `<tr data-id="${id}" data-status="${escapeHtml(entry.status)}" data-search="${escapeHtml(entry.staffName.toLowerCase())}"><td>${escapeHtml(entry.staffName)}</td><td>${formatPeso(entry.amount)}</td><td>${escapeHtml(formatDate(entry.dateGranted))}</td><td>${escapeHtml(entry.cutoff)}</td><td>${entry.notes ? escapeHtml(entry.notes) : '\u2014'}</td><td><span class="badge badge-${badge}">${escapeHtml(entry.status)}</span></td><td><button class="kebab" type="button" data-menu-toggle data-id="${id}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${escapeHtml(entry.staffName)}"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg></button></td></tr>`;
+    return `<tr data-id="${id}" data-status="${escapeHtml(entry.status)}" data-search="${escapeHtml(entry.staffName.toLowerCase())}"><td>${escapeHtml(entry.staffName)}</td><td>${formatPeso(entry.amount)}</td><td>${formatPeso(entry.outstanding ?? entry.amount)}</td><td>${escapeHtml(formatDate(entry.dateGranted))}</td><td>${escapeHtml(entry.cutoff)}</td><td>${entry.notes ? escapeHtml(entry.notes) : '\u2014'}</td><td><span class="badge badge-${badge}">${escapeHtml(entry.status)}</span></td><td><button class="kebab" type="button" data-menu-toggle data-id="${id}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${escapeHtml(entry.staffName)}"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg></button></td></tr>`;
   }).join('');
   applyFilter(document.querySelector('[data-filter-group="cash"]'));
 }
@@ -359,8 +427,9 @@ async function updateCashAdvanceLimit() {
     const result = await apiRequest(`/cash-advances/limit?userId=${encodeURIComponent(userId)}&start=${start}&end=${end}`);
     amount.max = result.data.available.toFixed(2);
     note.textContent = `Max PHP ${formatAmount(result.data.max)} (50% net); PHP ${formatAmount(result.data.available)} available`;
-  } catch {
-    note.textContent = 'Max PHP 1,640.00 (50% net)';
+  } catch (error) {
+    amount.removeAttribute('max');
+    note.textContent = `Limit unavailable: ${error.message}`;
   }
 }
 
@@ -396,34 +465,131 @@ function selectedWageTable() {
 }
 function payrollRows() {
   const table = selectedWageTable();
-  return state.payslips.map(p => ({
-    id: p.payslip_id, staffName: p.name, daysWorked: p.days_worked, hours: p.total_hours_worked,
-    basicPay: p.basic_pay, lateDeduction: p.late_undertime_deduction, lateMinutes: p.late_undertime_minutes,
-    overtimeHours: p.overtime_hours, overtimePay: p.overtime_pay, cashAdvanceDeduction: p.cash_advance_deduction,
-    netPay: p.net_pay, hourlyRate: p.hourly_rate, status: p.status,
-    wageCompliant: p.hourly_rate * p.standard_shift >= (table?.dailyMinimum || 0)
-  }));
+  return state.payslips.map(p => {
+    const lineItems = p.line_items || [];
+    const additionalEarnings = lineItems
+      .filter(item => item.item_type === 'earning' && !['Basic salary', 'Overtime'].includes(item.category))
+      .reduce((sum, item) => sum + Number(item.amount), 0);
+    const totalDeductions = lineItems.filter(item => item.item_type === 'deduction')
+      .reduce((sum, item) => sum + Number(item.amount), 0);
+    return {
+      id: p.payslip_id, userId: p.user_id, staffName: p.name, department: p.department || '',
+      position: p.job_position || '', daysWorked: p.days_worked, hours: p.total_hours_worked,
+      basicPay: p.basic_pay, additionalEarnings, totalDeductions,
+      lateDeduction: p.late_undertime_deduction, lateMinutes: p.late_undertime_minutes,
+      overtimeHours: p.overtime_hours, overtimePay: p.overtime_pay, cashAdvanceDeduction: p.cash_advance_deduction,
+      grossPay: p.gross_pay, netPay: p.net_pay, hourlyRate: p.hourly_rate,
+      overtimeRate: Number(p.hourly_rate) * Number(p.ot_multiplier || 1.25),
+      status: p.status, lineItems,
+      wageCompliant: p.hourly_rate * p.standard_shift >= (table?.dailyMinimum || 0)
+    };
+  });
+}
+function printPayrollRegister() {
+  const rows = payrollRows();
+  if (!rows.length) {
+    notify('Compute payroll for this cutoff before printing the payroll register.', true);
+    return;
+  }
+  const amountFor = (row, category) => row.lineItems
+    .filter(item => item.item_type === 'deduction' && item.category === category)
+    .reduce((sum, item) => sum + Number(item.amount), 0);
+  const otherDeductions = row => row.lineItems
+    .filter(item => item.item_type === 'deduction'
+      && !['SSS', 'PhilHealth', 'Pag-IBIG', 'Withholding tax'].includes(item.category))
+    .reduce((sum, item) => sum + Number(item.amount), 0);
+  const columns = [
+    { label: 'ID No.', value: row => row.userId },
+    { label: "Employee's Name", value: row => row.staffName },
+    { label: 'Hourly Rate', amount: true, value: row => row.hourlyRate },
+    { label: 'Working Hours', amount: true, value: row => row.hours },
+    { label: 'Pay', amount: true, value: row => row.basicPay },
+    { label: 'Overtime Rate', amount: true, value: row => row.overtimeRate },
+    { label: 'Overtime Hours', amount: true, value: row => row.overtimeHours },
+    { label: 'Overtime Pay', amount: true, value: row => row.overtimePay },
+    { label: 'Additional Earnings', amount: true, value: row => row.additionalEarnings },
+    { label: 'SSS', amount: true, value: row => amountFor(row, 'SSS') },
+    { label: 'PhilHealth', amount: true, value: row => amountFor(row, 'PhilHealth') },
+    { label: 'GSIS', value: () => 'N/A' },
+    { label: 'Pag-IBIG', amount: true, value: row => amountFor(row, 'Pag-IBIG') },
+    { label: 'Withholding Tax', amount: true, value: row => amountFor(row, 'Withholding tax') },
+    { label: 'Other Deductions', amount: true, value: otherDeductions },
+    { label: 'Net Pay', amount: true, value: row => row.netPay }
+  ];
+  const formatCell = (column, row) => {
+    const value = column.value(row);
+    return column.amount ? formatAmount(value) : escapeHtml(value);
+  };
+  const totals = columns.map(column => {
+    if (!column.amount) return '';
+    return rows.reduce((sum, row) => sum + Number(column.value(row) || 0), 0);
+  });
+  const period = cutoffLabel(cutoffValue());
+  const report = document.querySelector('#payroll-print');
+  report.innerHTML = `
+    <header class="payroll-print-heading">
+      <h1>Sweet Creatures</h1>
+      <p>ANDAGAO, KALIBO AKLAN</p>
+      <h2>EMPLOYEE'S PAYROLL</h2>
+      <p>Payroll period: ${escapeHtml(period)} · Amounts in PHP</p>
+    </header>
+    <table class="payroll-register-table">
+      <thead>
+        <tr>${columns.slice(0, 9).map(column => `<th rowspan="2">${escapeHtml(column.label)}</th>`).join('')}
+          <th colspan="6">DEDUCTIONS</th><th rowspan="2">Net Pay</th>
+        </tr>
+        <tr>${columns.slice(9, 15).map(column => `<th>${escapeHtml(column.label)}</th>`).join('')}</tr>
+      </thead>
+      <tbody>${rows.map(row => `<tr>${columns.map(column =>
+    `<td class="${column.amount ? 'numeric' : ''}">${formatCell(column, row)}</td>`).join('')}</tr>`).join('')}
+      </tbody>
+      <tfoot><tr><th colspan="3">TOTAL</th>${totals.slice(3).map((value, index) =>
+    `<th class="${columns[index + 3].amount ? 'numeric' : ''}">${value === '' ? '' : formatAmount(value)}</th>`).join('')}</tr></tfoot>
+    </table>
+    <p class="payroll-print-note">GSIS is not applicable/configured for this payroll. Other deductions include cash advances, late/undertime, and manual deductions.</p>`;
+  report.hidden = false;
+  document.body.classList.add('print-payroll');
+  window.print();
 }
 function unresolvedFlaggedEntries() {
   const [start, end] = cutoffValue().split('|');
   return state.flagged.filter(entry => entry.status === 'Pending' && entry.date >= start && entry.date <= end);
 }
+function payrollFinalizeBlockers(cutoff, rows) {
+  const blockers = [];
+  if (!cutoff) blockers.push('select a valid cutoff');
+  if (!rows.length) blockers.push('compute payroll before finalizing');
+  if (cutoff?.status === 'Closed') blockers.push('the cutoff is already closed');
+  if (rows.length && rows.every(row => row.status === 'Finalized')) blockers.push('all payslips are already finalized');
+  if (rows.some(row => !['Generated', 'Finalized'].includes(row.status))) blockers.push('generate all payslips first');
+  if (unresolvedFlaggedEntries().length) blockers.push('resolve flagged attendance');
+  if (rows.some(row => !row.wageCompliant)) blockers.push('correct hourly rates below minimum wage');
+  if (rows.some(row => row.netPay < 0)) blockers.push('resolve negative net pay');
+  return blockers;
+}
 function showPayslip(row) {
   const details = [
+    ['Employee ID', row.userId],
     ['Employee', row.staffName],
+    ['Department', row.department || '--'],
+    ['Position', row.position || '--'],
     ['Days worked', row.daysWorked],
     ['Hours worked', formatAmount(row.hours)],
     ['Hourly rate (PHP)', formatAmount(row.hourlyRate)],
     ['Basic pay (PHP)', formatAmount(row.basicPay)],
-    [`Late/undertime deduction (PHP, ${row.lateMinutes} min)`, formatAmount(row.lateDeduction)],
     ['Overtime hours', formatAmount(row.overtimeHours)],
     ['Overtime pay (PHP)', formatAmount(row.overtimePay)],
-    ['Cash advance deduction (PHP)', formatAmount(row.cashAdvanceDeduction)],
+    ...row.lineItems.map(item => [
+      `${item.item_type === 'earning' ? 'Earning' : 'Deduction'}: ${item.description}${item.is_recurring ? ' (recurring)' : ''}`,
+      `${item.item_type === 'earning' ? '+' : '-'}${formatAmount(item.amount)}`
+    ]),
+    ['Gross pay (PHP)', formatAmount(row.grossPay)],
+    ['Total deductions (PHP)', formatAmount(row.totalDeductions)],
     ['Net pay (PHP)', formatAmount(row.netPay)],
-    ['Payroll status', row.status === 'Finalized' ? 'Finalized' : 'Draft']
+    ['Payroll status', row.status]
   ];
   document.querySelector('#payslip-title').textContent = `Payslip - ${row.staffName}`;
-  document.querySelector('#payslip-description').textContent = `${cutoffLabel(cutoffValue())}. Net pay = basic pay + overtime pay - late/undertime - cash advance.`;
+  document.querySelector('#payslip-description').textContent = `${cutoffLabel(cutoffValue())}. Net pay is gross pay less all deductions.`;
   document.querySelector('#payslip-details').innerHTML = details
     .map(([label, value]) => `<tr><th scope="row">${escapeHtml(label)}</th><td>${escapeHtml(value)}</td></tr>`)
     .join('');
@@ -435,19 +601,25 @@ function renderPayroll() {
   const finalizeButton = document.querySelector('#finalize-payroll');
   const list = payrollRows();
   const finalized = list.length > 0 && list.every(row => row.status === 'Finalized');
+  const cutoff = currentCutoff();
+  const cutoffClosed = cutoff?.status === 'Closed';
+  const finalizeBlockers = payrollFinalizeBlockers(cutoff, list);
   document.querySelector('#wage-category').disabled = finalized;
-  document.querySelector('#payroll-compute').disabled = finalized;
+  document.querySelector('#payroll-compute').disabled = finalized || cutoffClosed;
   if (!list.length) {
-    rows.innerHTML = '<tr><td colspan="11">Select Compute to calculate this cutoff.</td></tr>';
-    warning.hidden = true;
-    finalizeButton.disabled = true;
-    finalizeButton.textContent = 'Finalize Payslips';
+    rows.innerHTML = '<tr><td colspan="13">Select Compute to calculate this cutoff.</td></tr>';
+    warning.textContent = `Cannot finalize payroll: ${finalizeBlockers.join('; ')}.`;
+    warning.hidden = false;
+    finalizeButton.disabled = finalizeBlockers.length > 0;
+    finalizeButton.title = warning.textContent;
+    finalizeButton.textContent = cutoffClosed ? 'Cutoff Closed' : 'Finalize Payslips';
     return;
   }
   rows.innerHTML = list.map(row => {
-    const status = row.status === 'Finalized' ? 'Finalized' : row.wageCompliant ? 'Draft' : 'Below minimum wage';
+    const status = row.status === 'Finalized' ? 'Finalized' : row.wageCompliant ? row.status : 'Below minimum wage';
     const badge = status === 'Finalized' ? 'green' : row.wageCompliant ? 'gold' : 'red';
-    return `<tr><td>${escapeHtml(row.staffName)}</td><td>${row.daysWorked}</td><td>${formatAmount(row.hours)}</td><td>${formatAmount(row.basicPay)}</td><td>${formatAmount(row.lateDeduction)}</td><td>${formatAmount(row.overtimeHours)}</td><td>${formatAmount(row.overtimePay)}</td><td>${formatAmount(row.cashAdvanceDeduction)}</td><td>${formatAmount(row.netPay)}</td><td><span class="badge badge-${badge}">${status}</span></td><td><button class="action-button" data-payslip-view="${row.id}">View</button></td></tr>`;
+    const locked = row.status === 'Finalized';
+    return `<tr data-user-id="${escapeHtml(row.userId)}" data-department="${escapeHtml(row.department.toLowerCase())}" data-position="${escapeHtml(row.position.toLowerCase())}" data-search="${escapeHtml(`${row.staffName} ${row.userId}`.toLowerCase())}" data-status="${escapeHtml(row.status)}"><td>${escapeHtml(row.userId)}</td><td>${escapeHtml(row.staffName)}</td><td>${escapeHtml(row.department || '--')}</td><td>${escapeHtml(row.position || '--')}</td><td>${row.daysWorked}</td><td>${formatAmount(row.hours)}</td><td>${formatAmount(row.basicPay)}</td><td>${formatAmount(row.additionalEarnings)}</td><td>${formatAmount(row.totalDeductions)}</td><td>${formatAmount(row.grossPay)}</td><td>${formatAmount(row.netPay)}</td><td><span class="badge badge-${badge}">${escapeHtml(status)}</span></td><td><button class="action-button" data-payroll-review="${row.id}"${locked ? ' disabled title="Finalized payslips are locked." aria-label="Review locked: finalized payslip"' : ''}>Review</button> <button class="action-button" data-payslip-view="${row.id}">View</button></td></tr>`;
   }).join('');
   const pending = unresolvedFlaggedEntries();
   const belowMinimum = list.filter(row => !row.wageCompliant);
@@ -456,10 +628,47 @@ function renderPayroll() {
   if (pending.length) warnings.push(`${pending.length} flagged attendance entr${pending.length === 1 ? 'y is' : 'ies are'} unresolved and not paid yet; resolve ${pending.length === 1 ? 'it' : 'them'} and compute again before finalizing.`);
   if (belowMinimum.length) warnings.push(`${belowMinimum.map(row => row.staffName).join(', ')} have an hourly rate below the selected NCR minimum-wage equivalent.`);
   if (negativeNet.length) warnings.push(`${negativeNet.map(row => row.staffName).join(', ')} have negative net pay.`);
-  warning.textContent = warnings.join(' ');
-  warning.hidden = warnings.length === 0;
-  finalizeButton.disabled = finalized || pending.length > 0 || belowMinimum.length > 0 || negativeNet.length > 0;
+  const incomplete = list.filter(row => !['Generated', 'Finalized'].includes(row.status));
+  if (incomplete.length) warnings.push('Generate all payslips before finalizing.');
+  if (cutoffClosed && !finalized) warnings.push('This cutoff is closed and cannot be finalized again.');
+  warning.textContent = finalized ? '' : warnings.join(' ');
+  warning.hidden = finalized || warnings.length === 0;
+  finalizeButton.disabled = finalizeBlockers.length > 0;
+  finalizeButton.title = finalized ? 'All payslips are already finalized.' : finalizeBlockers.length
+    ? `Cannot finalize payroll: ${finalizeBlockers.join('; ')}.` : '';
   finalizeButton.textContent = finalized ? 'Payslips Finalized' : 'Finalize Payslips';
+  applyPayrollFilters();
+}
+
+function applyPayrollFilters() {
+  const search = document.querySelector('#payroll-search').value.trim().toLowerCase();
+  const department = document.querySelector('#payroll-department').value.toLowerCase();
+  const position = document.querySelector('#payroll-position').value.toLowerCase();
+  const status = document.querySelector('#payroll-status').value;
+  document.querySelectorAll('#payroll-rows tr[data-user-id]').forEach(row => {
+    row.hidden = !(row.dataset.search.includes(search)
+      && (!department || row.dataset.department === department)
+      && (!position || row.dataset.position === position)
+      && (!status || row.dataset.status === status));
+  });
+}
+
+function openPayrollReview(payslipId) {
+  const row = payrollRows().find(item => String(item.id) === String(payslipId));
+  if (!row || row.status === 'Finalized') return;
+  const dialog = document.querySelector('#payroll-review-dialog');
+  dialog.dataset.payslipId = String(row.id);
+  document.querySelector('#payroll-review-title').textContent = `Review payroll: ${row.staffName}`;
+  document.querySelector('#payroll-review-description').textContent =
+    `${cutoffLabel(cutoffValue())} · Current net pay PHP ${formatAmount(row.netPay)}.`;
+  renderPayrollLineItems(row);
+  if (!dialog.open) dialog.showModal();
+}
+
+function renderPayrollLineItems(row) {
+  document.querySelector('#payroll-line-items').innerHTML = row.lineItems.length
+    ? row.lineItems.map(item => `<tr><td>${item.item_type === 'earning' ? 'Earning' : 'Deduction'}</td><td>${escapeHtml(item.description)}${item.is_recurring ? '<br><small>Recurring</small>' : ''}</td><td>${formatAmount(item.amount)}</td><td>${['manual', 'recurring'].includes(item.source_type) ? `<button class="action-button" type="button" data-line-item-remove="${item.line_item_id}">Remove</button>` : ''}</td></tr>`).join('')
+    : '<tr><td colspan="4">No line items yet.</td></tr>';
 }
 
 /* ------------------------------ photos -------------------------------- */
@@ -497,8 +706,11 @@ async function openPhotos(recordId, title) {
 /* ------------------------------ navigation ---------------------------- */
 
 function showPage(page) {
-  document.querySelectorAll('.page').forEach(section => { section.hidden = section.id !== page; });
-  document.querySelectorAll('.nav-link').forEach(button => button.classList.toggle('active', button.dataset.page === (page === 'policy' ? 'flagged' : page)));
+  const resolvedPage = page === 'money' ? 'payroll' : page;
+  document.querySelectorAll('.page').forEach(section => { section.hidden = section.id !== resolvedPage; });
+  const activePage = resolvedPage === 'policy' ? 'flagged' : resolvedPage;
+  document.querySelectorAll('.nav-link').forEach(button => button.classList.toggle('active', button.dataset.page === activePage));
+  if (resolvedPage === 'attendance-logs') refresh(loadAttendanceLogs);
 }
 
 document.querySelector('#login-form').addEventListener('submit', async event => {
@@ -544,7 +756,7 @@ document.querySelector('#login-form').addEventListener('submit', async event => 
 });
 document.querySelector('#logout').addEventListener('click', () => {
   sessionStorage.removeItem(TOKEN_KEY);
-  Object.assign(state, { staff: [], day: null, summaryDay: null, flagged: [], cash: [], payslips: [], cutoffs: [] });
+  Object.assign(state, { staff: [], positions: [], attendanceLogs: [], day: null, summaryDay: null, flagged: [], cash: [], payslips: [], cutoffs: [] });
   document.querySelector('#app').hidden = true;
   document.querySelector('#login').hidden = false;
 });
@@ -561,6 +773,28 @@ document.querySelector('#payroll-cutoff').addEventListener('change', () => {
   updateCashAdvanceLimit();
 });
 document.querySelector('#wage-category').addEventListener('change', renderPayroll);
+let attendanceSearchTimer;
+['#payroll-department', '#payroll-position', '#payroll-status'].forEach(selector =>
+  document.querySelector(selector).addEventListener('change', applyPayrollFilters));
+document.querySelector('#payroll-search').addEventListener('input', applyPayrollFilters);
+['#attendance-search', '#attendance-employee-id'].forEach(selector =>
+  document.querySelector(selector).addEventListener('input', () => {
+    window.clearTimeout(attendanceSearchTimer);
+    attendanceSearchTimer = window.setTimeout(() => refresh(loadAttendanceLogs), 250);
+  }));
+['#attendance-department', '#attendance-position', '#attendance-date-from', '#attendance-date-to', '#attendance-status'].forEach(selector =>
+  document.querySelector(selector).addEventListener('change', () => refresh(loadAttendanceLogs)));
+document.querySelector('#attendance-clear').addEventListener('click', () => {
+  ['#attendance-search', '#attendance-employee-id', '#attendance-department', '#attendance-position',
+    '#attendance-date-from', '#attendance-date-to', '#attendance-status']
+    .forEach(selector => { document.querySelector(selector).value = ''; });
+  refresh(loadAttendanceLogs);
+});
+document.querySelector('#payroll-clear').addEventListener('click', () => {
+  ['#payroll-search', '#payroll-department', '#payroll-position', '#payroll-status']
+    .forEach(selector => { document.querySelector(selector).value = ''; });
+  applyPayrollFilters();
+});
 document.querySelector('#payroll-compute').addEventListener('click', async event => {
   const button = event.currentTarget;
   const [start, end] = cutoffValue().split('|');
@@ -579,16 +813,15 @@ document.querySelector('#payroll-compute').addEventListener('click', async event
   }
 });
 document.querySelector('#finalize-payroll').addEventListener('click', async () => {
+  const button = document.querySelector('#finalize-payroll');
   const cutoff = currentCutoff();
-  if (!cutoff) return;
-  const blockers = [];
-  if (unresolvedFlaggedEntries().length) blockers.push('resolve flagged attendance');
-  if (payrollRows().some(row => !row.wageCompliant)) blockers.push('correct hourly rates below minimum wage');
-  if (payrollRows().some(row => row.netPay < 0)) blockers.push('resolve negative net pay');
+  const blockers = payrollFinalizeBlockers(cutoff, payrollRows());
   if (blockers.length) {
     notify(`Cannot finalize payroll: ${blockers.join('; ')}.`, true);
     return;
   }
+  if (!window.confirm(`Finalize payroll for ${cutoffLabel(cutoffValue())}? This locks the payslips and cannot be undone.`)) return;
+  button.disabled = true;
   try {
     await apiRequest(`/payroll/cutoffs/${cutoff.cutoff_id}/finalize`, { method: 'POST' });
     await loadCutoffs();
@@ -596,6 +829,8 @@ document.querySelector('#finalize-payroll').addEventListener('click', async () =
     notify('Payslips finalized and locked. Approved cash advances for this cutoff are marked as deducted.');
   } catch (error) {
     notify(`Could not finalize payroll: ${error.message}`, true);
+  } finally {
+    renderPayroll();
   }
 });
 
@@ -635,6 +870,20 @@ document.addEventListener('click', event => {
   if (payslipButton) {
     const row = payrollRows().find(item => String(item.id) === payslipButton.dataset.payslipView);
     if (row) showPayslip(row);
+  }
+  const payrollReview = target.closest('[data-payroll-review]');
+  if (payrollReview) openPayrollReview(payrollReview.dataset.payrollReview);
+  const removeLineItem = target.closest('[data-line-item-remove]');
+  if (removeLineItem) {
+    const dialog = document.querySelector('#payroll-review-dialog');
+    const payslipId = dialog.dataset.payslipId;
+    apiRequest(`/payroll/payslips/${encodeURIComponent(payslipId)}/line-items/${encodeURIComponent(removeLineItem.dataset.lineItemRemove)}`, {
+      method: 'DELETE'
+    }).then(async () => {
+      await loadPayroll();
+      openPayrollReview(payslipId);
+      notify('Adjustment removed.');
+    }).catch(error => notify(`Could not remove adjustment: ${error.message}`, true));
   }
 
   const photoAction = target.closest('[data-photo-action]');
@@ -714,8 +963,35 @@ document.querySelector('#staff-form').addEventListener('submit', async event => 
         email: values.get('email'),
         pin: values.get('pin'),
         role: values.get('role'),
+        department: String(values.get('department') || '').trim(),
         jobPosition: String(values.get('position') || '').trim() || (values.get('role') === 'Admin' ? 'Administrator' : ''),
         hourlyRate: String(values.get('rate') || '').trim() === '' ? undefined : Number(values.get('rate'))
+      }
+    });
+
+    document.querySelector('#payroll-review-form').addEventListener('submit', async event => {
+      if (event.submitter?.value !== 'add') return;
+      event.preventDefault();
+      const form = event.currentTarget;
+      const values = new FormData(form);
+      const dialog = form.closest('dialog');
+      const payslipId = dialog.dataset.payslipId;
+      try {
+        await apiRequest(`/payroll/payslips/${encodeURIComponent(payslipId)}/line-items`, {
+          method: 'POST',
+          body: {
+            item_type: values.get('type'),
+            description: values.get('description'),
+            amount: Number(values.get('amount')),
+            is_recurring: form.elements.is_recurring.checked
+          }
+        });
+        form.reset();
+        await loadPayroll();
+        openPayrollReview(payslipId);
+        notify('Payroll adjustment saved.');
+      } catch (error) {
+        notify(`Could not save adjustment: ${error.message}`, true);
       }
     });
   } catch (error) {
@@ -822,12 +1098,15 @@ document.querySelector('#review-form').addEventListener('submit', async event =>
   notify(`Attendance entry ${decision === 'approve' ? 'approved' : 'rejected'}.`);
 });
 
-document.querySelector('#print').addEventListener('click', () => window.print());
+document.querySelector('#print').addEventListener('click', printPayrollRegister);
 document.querySelector('#print-payslip').addEventListener('click', () => {
   document.body.classList.add('print-payslip');
   window.print();
 });
-window.addEventListener('afterprint', () => document.body.classList.remove('print-payslip'));
+window.addEventListener('afterprint', () => {
+  document.body.classList.remove('print-payslip', 'print-payroll');
+  document.querySelector('#payroll-print').hidden = true;
+});
 
 /* ------------------------------- startup ------------------------------ */
 
