@@ -5,6 +5,8 @@ const { AppError } = require('../utils/http');
 const { manilaParts, toIso, minutesOf, secs, round2, addDays, isWeekday, workedHours } = require('../utils/time');
 
 const ACTIONS = ['time_in', 'break_start', 'break_end', 'time_out'];
+// An open shift older than this is treated as a forgotten time out (owner review), not as a shift still in progress.
+const MAX_OPEN_SHIFT_HOURS = 16;
 const MAX_PHOTO_CHARS = 1500000;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -88,12 +90,16 @@ async function recordEvent(user, input = {}) {
     let recordId;
 
     if (action === 'time_in') {
-      // Only a shift from yesterday or today can still be active (a shift may run past midnight).
-      // Older open records are "Missed Time Out" items for the owner to review. They must not block a new time in,
-      // because the staff member can no longer time out of them (see "This shift is no longer active" below).
-      const [active] = await conn.query(
-        'SELECT record_id FROM attendance_record WHERE user_id = ? AND time_in IS NOT NULL AND time_out IS NULL AND attendance_date >= ? FOR UPDATE',
+      // Only an open shift that could still be running blocks a new time in: one from today, or one from yesterday
+      // that started less than MAX_OPEN_SHIFT_HOURS ago (a shift may run past midnight). Anything older is a
+      // "Missed Time Out" item for the owner to review. It must not block the staff member, who cannot fix it from the app.
+      const [openShifts] = await conn.query(
+        'SELECT record_id, attendance_date, time_in FROM attendance_record WHERE user_id = ? AND time_in IS NOT NULL AND time_out IS NULL AND attendance_date >= ? FOR UPDATE',
         [user.id, addDays(date, -1)]);
+      const active = openShifts.filter((r) => {
+        if (String(r.attendance_date).slice(0, 10) >= date) return true;
+        return 86400 + secs(time) - secs(r.time_in) < MAX_OPEN_SHIFT_HOURS * 3600;
+      });
       if (active.length) throw new AppError('You already have an active shift. Time out first.', 409, 'invalid');
       const [ex] = await conn.query(
         'SELECT record_id FROM attendance_record WHERE user_id = ? AND attendance_date = ? FOR UPDATE', [user.id, date]);
