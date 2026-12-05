@@ -522,7 +522,10 @@ async function addLineItem(payslipId, createdBy, input = {}) {
        description, round2(amount), recurring ? 1 : 0, input.taxable === false ? 0 : 1, createdBy]
     );
     await refreshWithholdingTax(conn, payslipId);
-    const totals = await recalculatePayslip(conn, payslipId);
+    // An extra earning may be saved even while net pay is still negative (it is the way to fix a
+    // negative payslip). Finalize stays blocked until net pay is zero or more. A deduction that
+    // would push net pay below zero is still refused.
+    const totals = await recalculatePayslip(conn, payslipId, itemType === 'earning');
     await conn.query("UPDATE payslip SET status = 'Generated' WHERE payslip_id = ?", [payslipId]);
     await conn.commit();
     return { payslip_id: payslipId, ...totals };

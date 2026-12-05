@@ -223,12 +223,17 @@ async function mine(userId) {
 
 /* ------------------------------ Admin views ---------------------------- */
 
-// A shift that was never closed on a past day becomes a flagged item for the owner.
-async function flagStale(today) {
+// A shift that has stayed open longer than MAX_OPEN_SHIFT_HOURS becomes a "Missed Time Out" item for the owner.
+// A shift that started late in the evening can still be closed after midnight, so it is not flagged before then.
+async function flagStale() {
+  // Manila is UTC+8 with no daylight saving: (now + 8h) is the Manila wall clock, minus the open-shift limit.
+  const limit = new Date(Date.now() + (8 - MAX_OPEN_SHIFT_HOURS) * 3600 * 1000)
+    .toISOString().slice(0, 19).replace('T', ' ');
   await db.query(
     `UPDATE attendance_record
         SET review_status = 'Pending', flag_reason = 'Missed Time Out'
-      WHERE time_in IS NOT NULL AND time_out IS NULL AND attendance_date < ? AND review_status = 'None'`, [today]);
+      WHERE time_in IS NOT NULL AND time_out IS NULL AND review_status = 'None'
+        AND TIMESTAMP(attendance_date, time_in) < ?`, [limit]);
 }
 
 async function day(dateInput) {

@@ -66,10 +66,12 @@ function calculateStatutoryDeductions({ monthlyReferenceSalary, taxableCompensat
 // Checks and cleans a rate set typed in on the Maintenance page. Throws AppError (400) when invalid.
 function normalizeRates(input) {
   const bad = (msg) => { throw new AppError(msg, 400); };
-  const num = (value, label, { min = 0, max = Infinity } = {}) => {
+  const num = (value, label, { min = 0, max = Infinity, pct = false } = {}) => {
     if (value === '' || value === null || value === undefined) bad(`${label} is required.`);
     const n = Number(value);
-    if (!Number.isFinite(n) || n < min || n > max) bad(`${label} must be a number from ${min} to ${max === Infinity ? 'any amount' : max}.`);
+    if (!Number.isFinite(n) || n < min || n > max) {
+      bad(pct ? `${label} must be between 0% and 100%.` : `${label} must be a number from ${min} to ${max === Infinity ? 'any amount' : max}.`);
+    }
     return n;
   };
   if (!input || typeof input !== 'object') bad('Rates are required.');
@@ -78,20 +80,20 @@ function normalizeRates(input) {
 
   const out = {
     sss: {
-      employeeRate: num(sss.employeeRate, 'SSS employee rate', { max: 1 }),
+      employeeRate: num(sss.employeeRate, 'SSS employee rate', { max: 1, pct: true }),
       minMonthlyCredit: num(sss.minMonthlyCredit, 'SSS minimum credit', { min: 1 }),
       maxMonthlyCredit: num(sss.maxMonthlyCredit, 'SSS maximum credit', { min: 1 }),
       creditStep: num(sss.creditStep, 'SSS credit step', { min: 1 })
     },
     philhealth: {
-      totalRate: num(philhealth.totalRate, 'PhilHealth total rate', { max: 1 }),
+      totalRate: num(philhealth.totalRate, 'PhilHealth total rate', { max: 1, pct: true }),
       minMonthlyBase: num(philhealth.minMonthlyBase, 'PhilHealth minimum salary', { min: 1 }),
       maxMonthlyBase: num(philhealth.maxMonthlyBase, 'PhilHealth maximum salary', { min: 1 })
     },
     pagibig: {
       lowSalaryCeiling: num(pagibig.lowSalaryCeiling, 'Pag-IBIG low-salary ceiling'),
-      lowSalaryRate: num(pagibig.lowSalaryRate, 'Pag-IBIG low-salary rate', { max: 1 }),
-      highSalaryRate: num(pagibig.highSalaryRate, 'Pag-IBIG regular rate', { max: 1 }),
+      lowSalaryRate: num(pagibig.lowSalaryRate, 'Pag-IBIG low-salary rate', { max: 1, pct: true }),
+      highSalaryRate: num(pagibig.highSalaryRate, 'Pag-IBIG regular rate', { max: 1, pct: true }),
       maxMonthlyBase: num(pagibig.maxMonthlyBase, 'Pag-IBIG maximum fund salary', { min: 1 })
     },
     tax: { brackets: [] }
@@ -107,7 +109,7 @@ function normalizeRates(input) {
     const label = `Tax bracket ${i + 1}`;
     const over = num(b && b.over, `${label} "over" amount`);
     const base = num(b && b.base, `${label} base tax`);
-    const rate = num(b && b.rate, `${label} rate`, { max: 1 });
+    const rate = num(b && b.rate, `${label} rate`, { max: 1, pct: true });
     if (over <= previous) bad('Tax brackets must go from the lowest "over" amount to the highest, with no repeats.');
     previous = over;
     out.tax.brackets.push({ over, base, rate });

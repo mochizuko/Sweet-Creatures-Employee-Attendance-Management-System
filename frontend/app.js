@@ -664,6 +664,7 @@ function openPayrollReview(payslipId) {
   document.querySelector('#payroll-review-description').textContent =
     `${cutoffLabel(cutoffValue())} · Current net pay PHP ${formatAmount(row.netPay)}.`;
   renderPayrollLineItems(row);
+  if (!dialog.open) document.querySelector('#payroll-review-error').hidden = true;
   if (!dialog.open) dialog.showModal();
 }
 
@@ -990,10 +991,15 @@ document.querySelector('#staff-form').addEventListener('submit', async event => 
           }
         });
         form.reset();
+        document.querySelector('#payroll-review-error').hidden = true;
         await loadPayroll();
         openPayrollReview(payslipId);
         notify('Payroll adjustment saved.');
       } catch (error) {
+        // The page banner sits behind an open dialog, so show the reason inside the dialog.
+        const box = document.querySelector('#payroll-review-error');
+        box.textContent = `Could not save adjustment: ${error.message}`;
+        box.hidden = false;
         notify(`Could not save adjustment: ${error.message}`, true);
       }
     });
