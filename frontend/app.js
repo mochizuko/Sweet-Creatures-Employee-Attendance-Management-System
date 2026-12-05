@@ -972,37 +972,6 @@ document.querySelector('#staff-form').addEventListener('submit', async event => 
         hourlyRate: String(values.get('rate') || '').trim() === '' ? undefined : Number(values.get('rate'))
       }
     });
-
-    document.querySelector('#payroll-review-form').addEventListener('submit', async event => {
-      if (event.submitter?.value !== 'add') return;
-      event.preventDefault();
-      const form = event.currentTarget;
-      const values = new FormData(form);
-      const dialog = form.closest('dialog');
-      const payslipId = dialog.dataset.payslipId;
-      try {
-        await apiRequest(`/payroll/payslips/${encodeURIComponent(payslipId)}/line-items`, {
-          method: 'POST',
-          body: {
-            item_type: values.get('type'),
-            description: values.get('description'),
-            amount: Number(values.get('amount')),
-            is_recurring: form.elements.is_recurring.checked
-          }
-        });
-        form.reset();
-        document.querySelector('#payroll-review-error').hidden = true;
-        await loadPayroll();
-        openPayrollReview(payslipId);
-        notify('Payroll adjustment saved.');
-      } catch (error) {
-        // The page banner sits behind an open dialog, so show the reason inside the dialog.
-        const box = document.querySelector('#payroll-review-error');
-        box.textContent = `Could not save adjustment: ${error.message}`;
-        box.hidden = false;
-        notify(`Could not save adjustment: ${error.message}`, true);
-      }
-    });
   } catch (error) {
     notify(`Could not create employee: ${error.message}`, true);
     return;
@@ -1012,6 +981,40 @@ document.querySelector('#staff-form').addEventListener('submit', async event => 
   form.closest('dialog').close('save');
   await refresh(loadEmployees, loadDay);
   notify('Employee account saved to the database.');
+});
+
+/* Payroll review dialog: add an earning or deduction to a draft payslip.
+   (This used to be registered inside the Add Staff handler, so it only worked after a staff account
+   had been created in the same page session.) */
+document.querySelector('#payroll-review-form').addEventListener('submit', async event => {
+  if (event.submitter?.value !== 'add') return;
+  event.preventDefault();
+  const form = event.currentTarget;
+  const values = new FormData(form);
+  const dialog = form.closest('dialog');
+  const payslipId = dialog.dataset.payslipId;
+  try {
+    await apiRequest(`/payroll/payslips/${encodeURIComponent(payslipId)}/line-items`, {
+      method: 'POST',
+      body: {
+        item_type: values.get('type'),
+        description: values.get('description'),
+        amount: Number(values.get('amount')),
+        is_recurring: form.elements.is_recurring.checked
+      }
+    });
+    form.reset();
+    document.querySelector('#payroll-review-error').hidden = true;
+    await loadPayroll();
+    openPayrollReview(payslipId);
+    notify('Payroll adjustment saved.');
+  } catch (error) {
+    // The page banner sits behind an open dialog, so show the reason inside the dialog.
+    const box = document.querySelector('#payroll-review-error');
+    box.textContent = `Could not save adjustment: ${error.message}`;
+    box.hidden = false;
+    notify(`Could not save adjustment: ${error.message}`, true);
+  }
 });
 
 document.querySelector('#cash-form').addEventListener('submit', async event => {
